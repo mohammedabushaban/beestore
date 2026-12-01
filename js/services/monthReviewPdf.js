@@ -458,8 +458,15 @@
     const payroll = review.payroll || [];
     const payrollTotal = payroll.reduce((sum, p) => sum + (p.netMinor || 0), 0);
     kvRows([
-      ['ائتمان جديد هذا الشهر', formatMoney(customers.newCredit)],
-      ['تحصيلات من الزبائن', formatMoney(customers.collected)],
+      ...(review.salesBreakdown ? [
+        ['المبيعات المفوترة (بعد المرتجعات)', formatMoney(review.salesBreakdown.invoicedMinor)],
+        ['منها مقبوض عند البيع / آجل', formatMoney(review.salesBreakdown.collectedAtSaleMinor) + ' / ' +
+          formatMoney(review.salesBreakdown.creditMinor)],
+        ['المقبوض من الزبائن', formatMoney(review.salesBreakdown.receivedMinor)],
+      ] : []),
+      ['ذمم جديدة هذا الشهر', formatMoney(customers.newCredit)],
+      ['ذمم محصّلة', formatMoney(customers.collected)],
+      ...(customers.writtenOff ? [['ديون معدومة', formatMoney(customers.writtenOff)]] : []),
       ['أقساط متأخرة', formatMoney((customers.overdue || []).reduce((s, x) => s + (x.amountMinor || 0), 0))],
       ['قيمة المخزون آخر الشهر', formatMoney((review.inventory || {}).closingValue)],
       ['سجلات الرواتب', String(payroll.length) + ' — صافي ' + formatMoney(payrollTotal)],

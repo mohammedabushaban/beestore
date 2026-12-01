@@ -53,6 +53,15 @@
             : l.unitCostMinor * l.qty), 0)));
       const todayProfit = todayRevenue - (todayGrossCogs - todayReturnedCogs);
 
+      // v4 R6 (M4): invoiced versus received. Older invoices are in
+      // recentSales so their later-dated embedded payments count today.
+      const todayPayments = await this.repo.listRange('customerPayments', today, today);
+      const todayBreakdown = BeeStore.ReportsService.breakdownFrom(
+        recentSales, todayReturns, todayPayments, today, today);
+      const monthPayments = await this.repo.listRange('customerPayments', monthStart, today);
+      const monthBreakdown = BeeStore.ReportsService.breakdownFrom(
+        recentSales, recentReturns, monthPayments, monthStart, today);
+
       // v2 §9.5 single source of truth: month KPIs come from the accrual P&L
       // (spread shares, salary accrual), never a parallel cash-date computation.
       const pnl = await BeeStore.reports.profitAndLoss(monthStart, today);
@@ -133,8 +142,10 @@
           returns: todayReturnsMinor,
           invoiceCount: todaySales.length,
           profit: todayProfit,
+          breakdown: todayBreakdown,
         },
         month: {
+          breakdown: monthBreakdown,
           revenue: monthRevenue,
           grossProfit: monthGrossProfit,
           expenses: monthExpensesTotal,
@@ -182,6 +193,10 @@
           grossSales: BeeStore.money.sum(sales.map(s => s.totalMinor)),
           returns: BeeStore.money.sum(returns.map(r => r.refundMinor)),
           invoiceCount: sales.length,
+          // The cashier's own invoices only: paid at sale versus on credit.
+          breakdown: BeeStore.ReportsService
+            ? BeeStore.ReportsService.breakdownFrom(sales, returns, [], today, today)
+            : null,
         },
         recentInvoices: invoices.slice(0, 10).map(s => ({
           id: s.id, number: s.number, date: s.date,

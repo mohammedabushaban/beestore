@@ -3,7 +3,7 @@
 ## Active Task
 None. v5 §13 build order A1–A6 is complete; remaining work is the v4 milestones below.
 
-## Current state (verified 2026-11-17)
+## Current state (verified 2026-12-01)
 - App `3.6.0-lite`, `schemaVersion` 10, `dbVersion` 10, summary `VERSION` 11
   (payment-method clearing balances).
 - Purchase invoices now search **products** by name/item code/barcode (not a
@@ -44,10 +44,15 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
 - v4 M4 write-off done: `customers.writeOff` (customer payment with method
   `write_off`, Dr 6410/Cr 1100) and `customers.applyCredit` (Dr 2030/Cr 1100).
   Reports tab «ضوابط ومراجعة» = `auditReview.anomalies` + `historicalErrors`.
-- Node suite: 43 test files / 303 tests pass
+- v4 M4 presentation + M5 done (2026-12-01): `ReportsService.breakdownFrom`
+  (invoiced / collected at sale / credit / collected receivables / received)
+  on dashboard (toggle), Day Report, closing wizard, days table, Month Review;
+  invoices table with `sales.list` `customerDisplay`, payment chips, method
+  filter, item/phone search, phone card layout.
+- Node suite: 45 test files / 315 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
-  `ui-purchases.html` 4/4, `ui-audit-tools.html` 5/5); offline
+  `ui-purchases.html` 4/4, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7); offline
   verifier `tests/verify-offline.py` (needs `chromedriver --port=9515` and
   `/tmp/opencode/` for its screenshot). `ui-settlements`/`ui-unpaid-expenses`
   need a clean origin IndexedDB (they time out on the lock screen otherwise).
@@ -55,8 +60,7 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   regenerate `sw.js`.
 
 ## Not yet done
-- **v4 milestones**: M4 credit-sales presentation (write-off done), M5 invoices
-  table, M6 date-time (rest, see above), M8 statements + item card, M9 purchases, M10 recurring
+- **v4 milestones**: M6 date-time (rest, see above), M8 statements + item card, M9 purchases, M10 recurring
   expenses + daily allocation, M11 migration/regression sweep, M12 (replaced
   by v5 journal).
 

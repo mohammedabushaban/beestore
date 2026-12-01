@@ -11,7 +11,14 @@
     if (BeeStore.period) await BeeStore.period.scopeBar(container);
     let showAll = false;
 
-    const searchInput = el('input', { type: 'text', class: 'form-input', placeholder: 'بحث برقم الفاتورة أو اسم الزبون...' });
+    const searchInput = el('input', { type: 'text', class: 'form-input', placeholder: 'رقم الفاتورة، الزبون أو جواله، أو اسم الصنف...' });
+    const settingsRes = await BeeStore.api.settings.get();
+    const settings = settingsRes.ok ? settingsRes.data : {};
+    const methodSelect = el('select', { class: 'form-input', 'aria-label': 'طريقة الدفع' }, [
+      el('option', { value: '' }, 'كل طرق الدفع'),
+      ...((settings.paymentMethods || []).map(m => el('option', { value: m.id }, m.name))),
+      el('option', { value: 'credit' }, 'آجل (عليه متبقٍ)'),
+    ]);
     const statusSelect = el('select', { class: 'form-input' }, [
       el('option', { value: '' }, 'كل الحالات'),
       el('option', { value: 'paid' }, 'مدفوع'),
@@ -28,6 +35,7 @@
     const filterRow = el('div', { class: 'filter-row' }, [
       searchInput,
       statusSelect,
+      methodSelect,
       scopeBtn,
       el('button', { class: 'btn btn-secondary', onclick: () => _load() }, 'تصفية'),
     ]);
@@ -39,17 +47,19 @@
     async function _load() {
       const filters = { search: searchInput.value.trim() };
       if (statusSelect.value) filters.status = statusSelect.value;
+      if (methodSelect.value) filters.method = methodSelect.value;
       if (BeeStore.period && !showAll) {
         const range = BeeStore.period.getRange();
         filters.from = range.from; filters.to = range.to;
       }
       const res = await BeeStore.api.sales.list(filters);
       if (!res.ok) { toast(res.error.message, 'error'); return; }
-      _renderList(listDiv, res.data);
+      _renderList(listDiv, res.data, settings);
     }
 
     searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') _load(); });
     statusSelect.addEventListener('change', _load);
+    methodSelect.addEventListener('change', _load);
     await _load();
   }
 
@@ -157,45 +167,106 @@
     }, 'دفع زائد ' + formatMoney(over.amountMinor) + ' · ' + over.label);
   }
 
-  function _renderList(container, invoices) {
+  // v4 R7: payment as chips — methods actually used (split shown as
+  // «نقدي + بطاقة» with amounts on hover), «آجل» for unpaid and «جزئي (مدفوع
+  // X من Y)» for partly paid invoices.
+  function _paymentChips(inv, settings) {
+    const byMethod = {};
+    for (const p of (inv.payments || [])) {
+      const amount = (Number(p.amountMinor) || 0) - (Number(p.changeMinor) || 0);
+      if (amount <= 0) continue;
+      byMethod[p.method || 'cash'] = (byMethod[p.method || 'cash'] || 0) + amount;
+    }
+    const methods = Object.keys(byMethod);
+    const chips = [];
+    if (methods.length) {
+      const label = methods.map(m => BeeStore.settings.methodLabel(settings, m) || m).join(' + ');
+      const detail = methods.map(m => (BeeStore.settings.methodLabel(settings, m) || m) + ': ' +
+        formatMoney(byMethod[m])).join(' • ');
+      chips.push(el('span', { class: 'chip chip-method', title: detail }, label));
+    }
+    if (inv.status !== 'void' && Number(inv.dueMinor) > 0) {
+      chips.push(Number(inv.paidMinor) > 0
+        ? el('span', { class: 'chip chip-partial' }, 'جزئي (مدفوع ' + BeeStore.money.toMajor(inv.paidMinor) +
+          ' من ' + BeeStore.money.toMajor(inv.totalMinor) + ')')
+        : el('span', { class: 'chip chip-credit' }, 'آجل'));
+    }
+    if (!chips.length) chips.push(el('span', { class: 'chip' }, '—'));
+    return el('div', { class: 'chips' }, chips);
+  }
+
+  function _customerCell(inv) {
+    const c = inv.customerDisplay || { name: inv.customerName || 'زبون عام', phone: '' };
+    return el('div', { class: 'customer-cell' + (c.kind === 'walk_in' ? ' is-walk-in' : '') }, [
+      el('div', {}, c.name),
+      c.phone ? el('div', { class: 'cell-sub' }, c.phone) : null,
+    ]);
+  }
+
+  function _renderList(container, invoices, settings) {
     container.innerHTML = '';
     if (invoices.length === 0) {
       container.appendChild(emptyState('لا توجد فواتير'));
       return;
     }
+    settings = settings || {};
     // v3-Lite §7: the cashier may print and collect payments, never void.
     const isCashier = !!(BeeStore.auth && BeeStore.auth.isCashier());
-    const rows = invoices.map(inv => {
-      const hasReturns = inv.returnStatus && inv.returnStatus !== 'none';
-      return [
-        inv.number,
-        formatDocDate(inv),
-        inv.customerName || 'نقدي',
-        formatMoney(inv.totalMinor),
-        inv.dueMinor > 0 ? formatMoney(inv.dueMinor) : '-',
-        el('div', { style: 'display:flex; gap:6px; flex-wrap:wrap; align-items:center' }, [
-          statusBadge(inv.status),
-          _returnBadge(inv),
-          _overpaymentBadge(inv),
-        ]),
-        el('div', { class: 'row-actions' }, [
-          el('button', { class: 'btn btn-sm btn-secondary', onclick: () => _viewInvoice(inv.id) }, 'عرض'),
-          BeeStore.journalView.button(inv, { title: 'قيود الفاتورة ' + inv.number }),
-        ]),
-        (inv.status !== 'void' && inv.dueMinor > 0 && inv.customerId)
-          ? el('button', { class: 'btn btn-sm btn-success', onclick: () => _receiveInvoicePayment(inv) }, 'دفعة')
-          : '',
-        el('button', { class: 'btn btn-sm btn-primary', onclick: () => BeeStore.print.printInvoice(inv.id) }, 'طباعة'),
-        el('button', { class: 'btn btn-sm btn-secondary', onclick: () => BeeStore.print.shareInvoice(inv.id) }, 'مشاركة'),
-        (isCashier || inv.status === 'void' || inv.returnStatus !== 'none')
-          ? ''
-          : el('button', { class: 'btn btn-sm btn-danger', onclick: () => _voidInvoice(inv.id, inv.number) }, 'إلغاء'),
-      ];
-    });
-    container.appendChild(table(
-      ['الرقم', 'التاريخ', 'الزبون', 'الإجمالي', 'المتبقي', 'الحالة', 'عرض', 'دفعة', 'طباعة', 'مشاركة', 'إلغاء'],
-      rows
-    ));
+    const statusCell = (inv) => el('div', { class: 'chips' }, [
+      statusBadge(inv.status), _returnBadge(inv), _overpaymentBadge(inv),
+    ]);
+    const actions = (inv) => el('div', { class: 'row-actions' }, [
+      el('button', { class: 'btn btn-sm btn-secondary', onclick: () => _viewInvoice(inv.id) }, 'عرض'),
+      BeeStore.journalView.button(inv, { title: 'قيود الفاتورة ' + inv.number }),
+      (inv.status !== 'void' && inv.dueMinor > 0 && inv.customerId)
+        ? el('button', { class: 'btn btn-sm btn-success', onclick: () => _receiveInvoicePayment(inv) }, 'دفعة')
+        : null,
+      el('button', { class: 'btn btn-sm btn-primary', onclick: () => BeeStore.print.printInvoice(inv.id) }, 'طباعة'),
+      el('button', { class: 'btn btn-sm btn-secondary', onclick: () => BeeStore.print.shareInvoice(inv.id) }, 'مشاركة'),
+      (isCashier || inv.status === 'void' || inv.returnStatus !== 'none')
+        ? null
+        : el('button', { class: 'btn btn-sm btn-danger', onclick: () => _voidInvoice(inv.id, inv.number) }, 'إلغاء'),
+    ]);
+    const paid = (inv) => (inv.status === 'void' ? '—' : formatMoney(inv.paidMinor || 0));
+    const due = (inv) => (inv.status !== 'void' && inv.dueMinor > 0 ? formatMoney(inv.dueMinor) : '—');
+
+    // Desktop: one fact per column so sorting and filtering stay clear.
+    const headers = ['رقم الفاتورة', 'التاريخ والوقت', 'الزبون', 'الإجمالي', 'طريقة الدفع',
+      'المدفوع', 'المتبقي', 'الحالة', 'إجراءات'];
+    const tableEl = el('table', { class: 'data-table invoices-table' }, [
+      el('thead', {}, el('tr', {}, headers.map(h => el('th', {}, h)))),
+      el('tbody', {}, invoices.map(inv => el('tr', {
+        class: inv.status === 'void' ? 'row-void' : '', 'data-invoice': inv.number,
+      }, [
+        el('td', { class: 'num' }, inv.number),
+        el('td', { class: 'num' }, formatDocDate(inv)),
+        el('td', {}, _customerCell(inv)),
+        el('td', { class: 'num' }, formatMoney(inv.totalMinor)),
+        el('td', {}, _paymentChips(inv, settings)),
+        el('td', { class: 'num' }, paid(inv)),
+        el('td', { class: 'num' }, due(inv)),
+        el('td', {}, statusCell(inv)),
+        el('td', {}, actions(inv)),
+      ]))),
+    ]);
+    container.appendChild(el('div', { class: 'table-wrapper invoices-desktop' }, tableEl));
+
+    // Phone: cards — number + date/time, customer, then payment + total + status.
+    container.appendChild(el('div', { class: 'invoices-cards' }, invoices.map(inv => el('div', {
+      class: 'card invoice-card' + (inv.status === 'void' ? ' row-void' : ''), 'data-invoice': inv.number,
+    }, [
+      el('div', { class: 'invoice-card-line' }, [
+        el('strong', { class: 'num' }, inv.number),
+        el('span', { class: 'num cell-sub' }, formatDocDate(inv)),
+      ]),
+      el('div', { class: 'invoice-card-line' }, [_customerCell(inv)]),
+      el('div', { class: 'invoice-card-line' }, [
+        _paymentChips(inv, settings),
+        el('strong', { class: 'num' }, formatMoney(inv.totalMinor)),
+        statusCell(inv),
+      ]),
+      actions(inv),
+    ]))));
   }
 
   async function _receiveInvoicePayment(sale) {

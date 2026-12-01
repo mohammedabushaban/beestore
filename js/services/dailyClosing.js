@@ -381,8 +381,27 @@
     async preview(date) {
       const d = this._validateDate(date);
       const existing = await this.get(d);
-      if (existing && existing.status === 'closed') return { ...existing, status: 'closed' };
-      return this._figures(this.repo, d, {});
+      const breakdown = await this._dayBreakdown(d);
+      if (existing && existing.status === 'closed') return { ...existing, status: 'closed', breakdown };
+      return { ...(await this._figures(this.repo, d, {})), breakdown };
+    }
+
+    /**
+     * v4 R6 (M4): invoiced versus received for one day. Invoices from the
+     * last 120 days are read so that a later-dated payment embedded in an
+     * older invoice counts as a collection on its own date. Display only:
+     * the expected cash never depends on it.
+     * @param {string} d YYYY-MM-DD
+     * @returns {Promise<object|null>} breakdown
+     */
+    async _dayBreakdown(d) {
+      if (!BeeStore.ReportsService || !BeeStore.ReportsService.breakdownFrom) return null;
+      const [recent, returns, payments] = await Promise.all([
+        this.repo.listRange('sales', BeeStore.dates.addDays(d, -120), d, s => s.status !== 'void'),
+        this.repo.listRange('salesReturns', d, d),
+        this.repo.listRange('customerPayments', d, d),
+      ]);
+      return BeeStore.ReportsService.breakdownFrom(recent, returns, payments, d, d);
     }
 
     /**
@@ -683,6 +702,7 @@
         if (!byDay[date]) {
           byDay[date] = {
             date, salesMinor: 0, invoicesCount: 0, returnsMinor: 0,
+            creditMinor: 0, collectionsMinor: 0,
             expensesMinor: 0, cashInMinor: 0, cashOutMinor: 0, activity: false,
           };
         }
@@ -698,6 +718,14 @@
         row.activity = true;
         row.salesMinor += Number(s.totalMinor) || 0;
         row.invoicesCount++;
+        // v4 R6 (M4): the part of the invoice left on credit that day.
+        let paidAtSale = 0;
+        for (const p of (s.payments || [])) {
+          if ((p.date || s.date) !== s.date) continue;
+          paidAtSale += p.appliedMinor != null ? Number(p.appliedMinor) || 0
+            : (Number(p.amountMinor) || 0) - (Number(p.changeMinor) || 0);
+        }
+        row.creditMinor += Math.max(0, (Number(s.totalMinor) || 0) - paidAtSale);
         for (const p of (s.payments || [])) {
           if ((p.date || s.date) === s.date && p.accountId === acc.drawer) {
             row.cashInMinor += (Number(p.amountMinor) || 0) - (Number(p.changeMinor) || 0);
@@ -725,6 +753,7 @@
       for (const p of collections) {
         const row = ensure(p.date);
         row.activity = true;
+        row.collectionsMinor += Number(p.amountMinor) || 0;
         if (p.accountId === acc.drawer) row.cashInMinor += Number(p.amountMinor) || 0;
       }
       const supplierPayments = await this.repo.listRange('supplierPayments', from, to);
@@ -928,6 +957,8 @@
       }
       const topItems = Object.values(topMap).sort((a, b) => b.qty - a.qty).slice(0, 5);
 
+      const breakdown = await this._dayBreakdown(d);
+
       const variants = await this.repo.list('variants');
       const threshold = Number(settings.defaultLowStockThreshold) || 3;
       const lowStock = variants.filter(v => touchedVariantIds.has(v.id) &&
@@ -958,6 +989,7 @@
         topItems,
         lowStock,
         openCreditMinor: roundMinor(newCreditMinor),
+        breakdown,
         externalWarnings: Object.keys(figures.externalDifferences || {})
           .map(method => ({ method, differenceMinor: figures.externalDifferences[method] })),
       };
@@ -974,7 +1006,14 @@
       lines.push('تقرير يوم ' + report.date);
       lines.push('الحالة: ' + (report.status === 'closed' ? 'مُقفل' : 'مفتوح') +
         (report.noCount ? ' — بدون جرد نقدي' : ''));
-      lines.push('المبيعات: ' + money(report.totalSalesMinor) + ' (' + report.invoicesCount + ' فاتورة)');
+      lines.push('المبيعات (مفوترة): ' + money(report.totalSalesMinor) + ' (' + report.invoicesCount + ' فاتورة)');
+      if (report.breakdown) {
+        const b = report.breakdown;
+        lines.push('  منها مقبوض عند البيع: ' + money(b.collectedAtSaleMinor) +
+          ' | آجل: ' + money(b.creditMinor));
+        lines.push('المقبوض اليوم: ' + money(b.receivedMinor) +
+          ' (تحصيل ذمم: ' + money(b.collectedReceivablesMinor + b.advancesMinor) + ')');
+      }
       const methods = Object.keys(report.salesByMethod || {});
       for (const m of methods) {
         const label = BeeStore.settings && BeeStore.settings.methodLabel

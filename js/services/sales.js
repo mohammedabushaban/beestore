@@ -16,21 +16,41 @@
       // L2 §5: month-scoped pages must not read years of invoices into memory.
       // listRange uses the IndexedDB date index for documents outside the
       // memory window; the memory repository filters the same way.
-      const from = filters && filters.from;
-      const to = filters && filters.to;
+      filters = filters || {};
+      const from = filters.from;
+      const to = filters.to;
       let sales = (from || to)
         ? await this.repo.listRange('sales', from, to)
         : await this.repo.list('sales');
-      if (filters) {
-        if (filters.status) sales = sales.filter(s => s.status === filters.status);
-        if (filters.customerId) sales = sales.filter(s => s.customerId === filters.customerId);
-        if (filters.search) {
-          const q = filters.search.toLowerCase();
-          sales = sales.filter(s => s.number.toLowerCase().includes(q) ||
-            (s.customerName || '').toLowerCase().includes(q));
-        }
+      // v4 R7: the customer column shows the customer's current name and
+      // phone (a renamed customer is not frozen at the invoice-time name; a
+      // sale stored without a name snapshot is no longer shown as walk-in).
+      const customers = new Map((await this.repo.list('customers')).map(c => [c.id, c]));
+      sales = sales.map(s => ({ ...s, customerDisplay: SalesService.customerDisplay(s, customers) }));
+      if (filters.status) sales = sales.filter(s => s.status === filters.status);
+      if (filters.customerId) sales = sales.filter(s => s.customerId === filters.customerId);
+      if (filters.method) {
+        const m = filters.method;
+        sales = sales.filter(s => (m === 'credit')
+          ? s.status !== 'void' && Number(s.dueMinor) > 0
+          : (s.payments || []).some(p => p.method === m && Number(p.amountMinor) > 0));
       }
-      sales.sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+      if (filters.search) {
+        const q = String(filters.search).trim().toLowerCase();
+        sales = sales.filter(s => String(s.number || '').toLowerCase().includes(q) ||
+          String(s.customerDisplay.name || '').toLowerCase().includes(q) ||
+          String(s.customerName || '').toLowerCase().includes(q) ||
+          String(s.customerDisplay.phone || '').includes(q) ||
+          String(s.contactPhone || '').includes(q) ||
+          (s.lines || []).some(l => String(l.productName || '').toLowerCase().includes(q) ||
+            String(l.itemCode || '').toLowerCase().includes(q)));
+      }
+      // Newest first by business date, then time, then creation, then number.
+      sales.sort((a, b) =>
+        String(b.date || '').localeCompare(String(a.date || '')) ||
+        String(b.time || '').localeCompare(String(a.time || '')) ||
+        String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+        String(b.number || '').localeCompare(String(a.number || '')));
       return sales;
     }
 
@@ -275,6 +295,10 @@
           throw BeeStore.errors.err('CUSTOMER_REQUIRED', 'البيع الآجل أو الجزئي يتطلب اختيار زبون');
         }
 
+        const customerRecord = data.customerId ? await tx.get('customers', data.customerId) : null;
+        if (data.customerId && !customerRecord) {
+          throw BeeStore.errors.err('NOT_FOUND', 'الزبون غير موجود');
+        }
         const sale = {
           id: BeeStore.ids.randomId('sal'),
           number,
@@ -282,7 +306,10 @@
           date: data.date || BeeStore.dates.today(),
           time: data.time || BeeStore.dates.nowTime(),
           customerId: data.customerId || null,
-          customerName: data.customerName || null,
+          // Snapshot the customer's name even when the caller did not pass it.
+          customerName: data.customerId
+            ? (data.customerName || (customerRecord && customerRecord.name) || null)
+            : null,
           contactPhone: (data.contactPhone || '').trim() || null,
           payerName: (data.payerName || '').trim() || null,
           soldByEmployeeId: data.soldByEmployeeId || null,
@@ -575,6 +602,27 @@
       return { sale, settings, customer, payments, returns, exchanges };
     }
   }
+
+  /**
+   * v4 R7: who the invoice belongs to, for lists and print.
+   * @param {object} sale stored sale
+   * @param {Map<string,object>} customers id → customer
+   * @returns {{kind:string,name:string,phone:string}} kind = registered | walk_in | deleted
+   */
+  SalesService.customerDisplay = function (sale, customers) {
+    if (!sale || !sale.customerId) {
+      return { kind: 'walk_in', name: 'زبون عام', phone: (sale && sale.contactPhone) || '' };
+    }
+    const c = customers && customers.get(sale.customerId);
+    if (c) {
+      return {
+        kind: c.active === false ? 'inactive' : 'registered',
+        name: c.name || sale.customerName || 'زبون',
+        phone: c.phone || sale.contactPhone || '',
+      };
+    }
+    return { kind: 'deleted', name: (sale.customerName || 'زبون') + ' (محذوف)', phone: sale.contactPhone || '' };
+  };
 
   BeeStore.sales = new SalesService(null);
   BeeStore.SalesService = SalesService;

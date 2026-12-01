@@ -188,6 +188,32 @@
       };
     }
 
+    /**
+     * v4 R6 (M4): invoiced sales versus money received, for a date range.
+     * Accrual sales stay the revenue figure; this splits them from cash so
+     * the owner never mistakes credit sales for collections.
+     *  - grossInvoicedMinor: Σ invoice totals dated in the range
+     *  - returnsMinor / invoicedMinor: returns and net sales after returns
+     *  - collectedAtSaleMinor: paid on the invoice day (applied, net of change)
+     *  - creditMinor (= newReceivablesMinor): left unpaid by those invoices
+     *  - collectedReceivablesMinor: later payments of invoices / opening
+     *    balances received in the range (applied part)
+     *  - advancesMinor: received above what was owed (kept as credit)
+     *  - receivedMinor: all money received from customers in the range
+     *  - writtenOffMinor: receivables written off (not money)
+     * @param {string} from YYYY-MM-DD
+     * @param {string} to YYYY-MM-DD
+     * @returns {Promise<object>} breakdown
+     */
+    async salesBreakdown(from, to) {
+      const [sales, returns, payments] = await Promise.all([
+        this.repo.listRange('sales', from, to, s => s.status !== 'void'),
+        this.repo.listRange('salesReturns', from, to),
+        this.repo.listRange('customerPayments', from, to),
+      ]);
+      return ReportsService.breakdownFrom(sales, returns, payments, from, to);
+    }
+
     async salesReport(from, to, groupBy) {
       const sales = await this.repo.listRange('sales', from, to, s => s.status !== 'void');
       const returns = await this.repo.listRange('salesReturns', from, to);
@@ -532,16 +558,19 @@
         }
       }
 
-      // Customers: new credit, collections, overdue.
-      let newCredit = 0;
-      for (const s of sales) newCredit += s.dueMinor;
+      // Customers (v4 R6 / M4): invoiced versus received. New credit is what
+      // the month's invoices left unpaid on their own day (not today's due,
+      // which shrinks as they are collected later); collections include later
+      // payments of older invoices and money kept as customer credit.
+      const breakdownSales = await this.repo.listRange('sales',
+        BeeStore.dates.addDays(from, -120), to, s => s.status !== 'void');
+      const breakdownReturns = await this.repo.listRange('salesReturns', from, to);
       const collections = await this.repo.listRange('customerPayments', from, to);
-      let collected = 0;
-      let writtenOff = 0;
-      for (const p of collections) {
-        if (p.method === 'write_off') writtenOff += p.amountMinor;
-        else collected += p.amountMinor;
-      }
+      const salesBreakdown = ReportsService.breakdownFrom(
+        breakdownSales, breakdownReturns, collections, from, to);
+      const newCredit = salesBreakdown.newReceivablesMinor;
+      const collected = salesBreakdown.collectedReceivablesMinor + salesBreakdown.advancesMinor;
+      const writtenOff = salesBreakdown.writtenOffMinor;
       const overdue = await BeeStore.customers.getOverdueInstallments();
 
       // Payroll rows for the month.
@@ -574,6 +603,7 @@
         cashflow: { ...cashflow, openTotal: cfOpen, closeTotal: cfClose },
         balances, inventory: { ...inv, closingValue: snapClose.assets.inventoryValue },
         customers: { newCredit, collected, writtenOff, overdue },
+        salesBreakdown,
         payroll,
       };
     }
@@ -1656,6 +1686,61 @@
       return { date, salesByMethod, totalSales, totalExpenses, refundMinor, expectedCashMinor };
     }
   }
+
+  /**
+   * Pure M4 breakdown over already-loaded documents (shared by reports,
+   * dashboard and the daily closing). Embedded invoice payments dated after
+   * the invoice day count as collections on their own date.
+   */
+  ReportsService.breakdownFrom = function (sales, returns, payments, from, to) {
+    const n = (v) => Math.round(Number(v) || 0);
+    const inRange = (d) => (!from || d >= from) && (!to || d <= to);
+    const out = {
+      grossInvoicedMinor: 0, returnsMinor: 0, invoicedMinor: 0,
+      collectedAtSaleMinor: 0, creditMinor: 0, newReceivablesMinor: 0,
+      collectedReceivablesMinor: 0, advancesMinor: 0, receivedMinor: 0,
+      writtenOffMinor: 0, invoiceCount: 0, creditInvoiceCount: 0,
+    };
+    for (const s of (sales || [])) {
+      if (s.status === 'void') continue;
+      const total = n(s.totalMinor);
+      let atSale = 0;
+      for (const p of (s.payments || [])) {
+        const net = n(p.amountMinor) - n(p.changeMinor);
+        const applied = p.appliedMinor != null ? n(p.appliedMinor) : Math.max(0, net);
+        const day = p.date || s.date;
+        if (day === s.date) {
+          atSale += applied;
+          // An overpayment kept as customer credit is money received too.
+          if (s.overpaymentMode === 'customer_credit') out.advancesMinor += Math.max(0, net - applied);
+        } else if (inRange(day)) {
+          out.collectedReceivablesMinor += applied;
+        }
+      }
+      if (!inRange(s.date)) continue;
+      atSale = Math.min(atSale, total);
+      out.invoiceCount++;
+      out.grossInvoicedMinor += total;
+      out.collectedAtSaleMinor += atSale;
+      out.creditMinor += total - atSale;
+      if (total - atSale > 0) out.creditInvoiceCount++;
+    }
+    for (const r of (returns || [])) {
+      if (inRange(r.date)) out.returnsMinor += n(r.refundMinor);
+    }
+    for (const p of (payments || [])) {
+      if (!inRange(p.date)) continue;
+      if (p.method === 'write_off') { out.writtenOffMinor += n(p.amountMinor); continue; }
+      const amount = n(p.amountMinor);
+      const applied = p.appliedMinor != null ? Math.min(amount, n(p.appliedMinor)) : amount;
+      out.collectedReceivablesMinor += applied;
+      out.advancesMinor += amount - applied;
+    }
+    out.invoicedMinor = out.grossInvoicedMinor - out.returnsMinor;
+    out.newReceivablesMinor = out.creditMinor;
+    out.receivedMinor = out.collectedAtSaleMinor + out.collectedReceivablesMinor + out.advancesMinor;
+    return out;
+  };
 
   BeeStore.reports = new ReportsService(null);
   BeeStore.ReportsService = ReportsService;

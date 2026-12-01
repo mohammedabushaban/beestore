@@ -51,6 +51,8 @@
     await safeWidget(container, async () => {
       const cards = el('div', { class: 'cards-grid' }, [
         _todaySalesCard(d.today),
+        d.today.dayProfit ? _card('ربح اليوم (تقدير إداري)', formatMoney(d.today.dayProfit.profitMinor),
+          'مجمل ' + formatMoney(d.today.dayProfit.grossProfitMinor) + ' − حصص الإيجار والمصاريف والرواتب', '🧮') : null,
         _card('مبيعات الشهر', formatMoney(d.month.revenue), prev ? 'الشهر الماضي: ' + formatMoney(prev.netSales) + arrow(d.month.revenue, prev.netSales) : '', '📈'),
         _card('ربح المبيعات', formatMoney(d.month.salesProfit), 'بعد المصاريف التشغيلية — قبل الفروقات', '🧾'),
         _card('فروقات مخزون/صندوق', formatMoney(d.month.gains), d.month.gains === 0 ? 'لا توجد فروقات هذا الشهر' : 'تُضاف إلى ربح المبيعات', '⚖️'),

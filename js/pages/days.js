@@ -200,6 +200,7 @@
       return [
         el('span', { style: 'font-weight:700;' }, formatDate(row.date)),
         _money(row.salesMinor),
+        row.dayProfitMinor === undefined ? '—' : _money(row.dayProfitMinor),
         _money(row.creditMinor || 0),
         _money(row.collectionsMinor || 0),
         String(row.invoicesCount),
@@ -217,7 +218,7 @@
       rows.length === 0
         ? el('p', { class: 'empty-state' }, 'لا توجد أيام في هذا الشهر')
         : _table([
-          'التاريخ', 'المبيعات (مفوترة)', 'منها آجل', 'تحصيل ذمم', 'فواتير', 'مرتجعات', 'مصاريف',
+          'التاريخ', 'المبيعات (مفوترة)', 'ربح اليوم (تقديري)', 'منها آجل', 'تحصيل ذمم', 'فواتير', 'مرتجعات', 'مصاريف',
           'صافي حركة النقد', 'الحالة', 'الفرق', 'إجراءات',
         ], rows),
     ]));
@@ -387,6 +388,25 @@
           (report.breakdown && report.breakdown.writtenOffMinor ? ' • ديون معدومة: ' + _money(report.breakdown.writtenOffMinor) : '')),
       ]),
     ]));
+
+    if (report.dayProfit) {
+      const p = report.dayProfit;
+      const allocated = (p.items || []).filter(i => i.kind === 'allocated');
+      wrap.appendChild(el('div', { class: 'card' }, [
+        el('h4', { title: 'تقدير إداري: يوزّع الإيجار والمصاريف الدورية والرواتب على أيام الشهر. لا يغيّر النقد ولا ربح الشهر.' },
+          'ربح اليوم (تقدير إداري) ⓘ'),
+        _table(['البند', 'المبلغ'], [
+          _kv('مجمل الربح (المبيعات − التكلفة)', _money(p.grossProfitMinor)),
+          _kv('− مصاريف موزّعة (غير نقدية)', _money(p.allocatedExpensesMinor)),
+          _kv('− مصاريف اليوم', _money(p.directExpensesMinor)),
+          _kv('− حصة اليوم من الرواتب', _money(p.salariesMinor)),
+          _kv('= ربح اليوم (تقدير إداري)', _money(p.profitMinor), { total: true, danger: p.profitMinor < 0 }),
+        ]),
+        allocated.length ? el('p', { class: 'form-hint' }, 'مصاريف موزّعة (غير نقدية): ' +
+          allocated.map(i => i.label + ' ' + _money(i.amountMinor)).join('، ')) : null,
+        el('p', { class: 'form-hint' }, 'النقد يخرج يوم الدفع فقط؛ هذه الحصص لا تدخل في مطابقة الصندوق.'),
+      ]));
+    }
 
     wrap.appendChild(el('div', { class: 'card' }, [
       el('h4', {}, 'مطابقة الصندوق'),

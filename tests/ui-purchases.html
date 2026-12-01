@@ -39,6 +39,7 @@
   <script src="../js/services/customers.js"></script>
   <script src="../js/services/returns.js"></script>
   <script src="../js/services/purchases.js"></script>
+  <script src="../js/services/purchaseDrafts.js"></script>
   <script src="../js/services/purchaseReturns.js"></script>
   <script src="../js/services/suppliers.js"></script>
   <script src="../js/services/expenses.js"></script>
@@ -284,6 +285,74 @@
             return status && status.textContent.indexOf('شاي أخضر') >= 0;
           }, 'تحديد المنتج بالباركود');
           dialog.querySelector('.btn-close').click();
+        });
+
+        // v4 R11 (M9): size-run matrix, landed cost and the price prompt.
+        await test('M9: size-run matrix + landed cost, then «تحديث سعر البيع؟» applies the price', async () => {
+          const product = (await api.products.create({ name: 'تيشيرت', defaultCostMinor: 2000, defaultPriceMinor: 2200 })).data;
+          const variants = [];
+          for (const size of ['S', 'M']) {
+            for (const color of ['أبيض', 'أسود']) {
+              variants.push((await api.variants.create({ productId: product.id, size, color, quantity: 1,
+                costMinor: 2000, priceMinor: 2200, date: today })).data);
+            }
+          }
+          const dialog = await openPurchaseDialog();
+          const search = field(dialog, 'المنتج');
+          search.value = 'تيشيرت';
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+          const result = await waitFor(() => Array.from(document.querySelectorAll('#purchase-product-results button'))
+            .find(b => (b.textContent || '').indexOf('تيشيرت') >= 0), 'نتيجة تيشيرت');
+          result.click();
+          const matrixBtn = await waitFor(() => {
+            const b = buttonByText(dialog, 'إدخال المقاسات والألوان');
+            return b && !b.disabled ? b : null;
+          }, 'زر المصفوفة');
+          matrixBtn.click();
+          const matrix = await waitFor(() => overlayByTitle('المقاسات والألوان'), 'حوار المصفوفة');
+          const cells = matrix.querySelectorAll('table.size-run input');
+          assert(cells.length === 4, 'أربع خانات (2 مقاس × 2 لون): ' + cells.length);
+          cells[0].value = '3'; cells[3].value = '2';
+          buttonByText(matrix, 'إضافة للفاتورة').click();
+          await waitFor(() => dialog.querySelectorAll('.purchase-lines-table tbody tr').length === 2, 'سطرا المصفوفة');
+          field(dialog, 'تكاليف إضافية').value = '5.00';
+          field(dialog, 'تكاليف إضافية').dispatchEvent(new Event('input'));
+          await waitFor(() => (dialog.querySelector('.purchase-totals').textContent || '').indexOf('105.00') >= 0, 'إجمالي مع الشحن');
+          chooseSupplier(dialog, supplier.id);
+          buttonByText(dialog, 'حفظ').click();
+          // Landed cost 21.00 vs price 22.00 → 4.5% margin → the prompt.
+          const ask = await waitFor(() => overlayByTitle('تحديث سعر البيع؟'), 'سؤال تحديث السعر');
+          buttonByText(ask, 'تطبيق وترحيل').click();
+          await waitFor(() => !document.querySelector('.dialog-overlay'), 'إغلاق الحوارات');
+          const saved = (await api.purchases.list()).data.find(p => p.extraCostsMinor === 500);
+          assert(saved && saved.lines.length === 2, 'فاتورة المصفوفة');
+          assert(saved.lines.reduce((a, l) => a + l.qty, 0) === 5, 'خمس قطع');
+          assert(saved.lines[0].netUnitCostMinor === 2100, 'التكلفة بعد الشحن 21.00');
+          const v = (await api.variants.get(saved.lines[0].variantId)).data;
+          assert(v.priceMinor > 2200, 'طُبّق السعر المقترح: ' + v.priceMinor);
+        });
+
+        await test('M9: a draft is listed, has no stock effect, and posts later', async () => {
+          localStorage.removeItem('beestore.purchaseDrafts.v1');
+          const before = (await api.variants.get(item.variant.id)).data.quantity;
+          const dialog = await openPurchaseDialog();
+          const search = field(dialog, 'المنتج');
+          search.value = 'شاي';
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+          (await waitFor(() => Array.from(document.querySelectorAll('#purchase-product-results button'))
+            .find(b => (b.textContent || '').indexOf('شاي أخضر') >= 0), 'نتيجة الشاي')).click();
+          await waitFor(() => !field(dialog, 'الصنف / الوحدة').disabled, 'أصناف الشاي');
+          chooseSupplier(dialog, supplier.id);
+          field(dialog, 'رقم فاتورة المورد').value = 'SUP-9';
+          field(dialog, 'الكمية').value = '6';
+          buttonByText(dialog, 'حفظ كمسودة').click();
+          await waitFor(() => !document.querySelector('.dialog-overlay'), 'إغلاق بعد المسودة');
+          const row = await waitFor(() => document.querySelector('#purchase-drafts tr[data-draft]'), 'المسودة في القائمة');
+          assert((row.textContent || '').indexOf('SUP-9') >= 0, 'رقم فاتورة المورد في المسودة');
+          assert((await api.variants.get(item.variant.id)).data.quantity === before, 'لا أثر على المخزون');
+          buttonByText(row, 'ترحيل').click();
+          await waitFor(async () => (await api.variants.get(item.variant.id)).data.quantity === before + 6, 'الترحيل أضاف المخزون');
+          await waitFor(() => !document.querySelector('#purchase-drafts tr[data-draft]'), 'حُذفت المسودة بعد الترحيل');
         });
 
         await test('No JavaScript errors occurred during the purchase picker flows', async () => {

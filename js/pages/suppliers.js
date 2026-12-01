@@ -55,69 +55,28 @@
 
   // v2 §5: period-scoped supplier statement with opening/closing rows.
   async function _viewStatement(supplierId) {
-    const res = await BeeStore.api.suppliers.statement(supplierId);
+    // v2 §5 + v4 R10: period-scoped chronological ledger with item names.
+    const range = BeeStore.period ? BeeStore.period.getRange() : null;
+    const res = await BeeStore.api.suppliers.ledger(supplierId, range ? { from: range.from, to: range.to } : {});
     if (!res.ok) { toast(res.error.message, 'error'); return; }
-    const { supplier, purchases, payments, balance } = res.data;
+    const ledger = res.data;
+    const supplier = ledger.supplier;
     const settingsRes = await BeeStore.api.settings.get();
     const settings = settingsRes.ok ? settingsRes.data : {};
-
-    const range = BeeStore.period ? BeeStore.period.getRange() : null;
-    const inRange = (d) => !range || (d >= range.from && d <= range.to);
-    const periodPurchases = purchases.filter(p => inRange(p.date));
-    const periodPayments = payments.filter(p => inRange(p.date));
-    let opening = null, closing = null;
-    if (range) {
-      const oRes = await BeeStore.api.suppliers.balance(supplierId, BeeStore.dates.addDays(range.from, -1));
-      const cRes = await BeeStore.api.suppliers.balance(supplierId, range.to);
-      if (oRes.ok) opening = oRes.data;
-      if (cRes.ok) closing = cRes.data;
-    }
-
+    const title = 'كشف حساب: ' + supplier.name + (range ? ' (' + BeeStore.period.label() + ')' : '');
+    const view = BeeStore.statementView.render(ledger, {
+      title, fileName: 'كشف-حساب-' + supplier.name,
+      storeName: settings.storeNameAr || settings.storeName || '',
+      phone: supplier.phone || '', balanceLabel: 'المستحق للمورد',
+    });
     const overlay = el('div', { class: 'dialog-overlay' });
-    const content = el('div', { class: 'dialog dialog-lg' }, [
+    overlay.appendChild(el('div', { class: 'dialog dialog-lg' }, [
       el('div', { class: 'dialog-header' }, [
-        el('h3', {}, 'كشف حساب: ' + supplier.name + (range ? ' (' + BeeStore.period.label() + ')' : '')),
+        el('h3', {}, title),
         el('button', { class: 'btn-close', onclick: () => overlay.remove() }, '×'),
       ]),
-      el('div', { class: 'dialog-body' }, [
-        opening !== null ? el('p', {}, 'الرصيد الافتتاحي: ' + formatMoney(opening)) : null,
-        el('p', { class: 'text-lg' }, 'الرصيد: ' + formatMoney(closing !== null ? closing : balance)),
-        el('h4', {}, 'فواتير المشتريات'),
-        el('div', { class: 'table-wrapper' },
-          el('table', { class: 'data-table' }, [
-            el('thead', {}, el('tr', {}, [
-              el('th', {}, 'الرقم'), el('th', {}, 'التاريخ'),
-              el('th', {}, 'الإجمالي'), el('th', {}, 'المتبقي'),
-            ])),
-            el('tbody', {}, periodPurchases.map(p => el('tr', {}, [
-              el('td', {}, p.number),
-              el('td', { class: 'num' }, formatDocDate(p)),
-              el('td', {}, formatMoney(p.totalMinor)),
-              el('td', {}, formatMoney(p.dueMinor)),
-            ]))),
-          ])
-        ),
-        el('h4', {}, 'الدفعات'),
-        el('div', { class: 'table-wrapper' },
-          el('table', { class: 'data-table' }, [
-            el('thead', {}, el('tr', {}, [
-              el('th', {}, 'التاريخ'), el('th', {}, 'المبلغ'), el('th', {}, 'الطريقة'),
-              el('th', {}, 'المحوِّل'), el('th', {}, 'الجوال'), el('th', {}, 'القيد'),
-            ])),
-            el('tbody', {}, periodPayments.map(p => el('tr', {}, [
-              el('td', { class: 'num' }, formatDocDate(p)),
-              el('td', {}, formatMoney(p.amountMinor)),
-              el('td', {}, BeeStore.settings.methodLabel(settings, p.method)),
-              el('td', {}, p.payerName || '-'),
-              el('td', {}, p.payerPhone || '-'),
-              el('td', {}, BeeStore.journalView.button(p, { title: 'قيد الدفعة' })),
-            ]))),
-          ])
-        ),
-        closing !== null ? el('p', { class: 'total-final' }, 'الرصيد الختامي: ' + formatMoney(closing)) : null,
-      ]),
-    ]);
-    overlay.appendChild(content);
+      el('div', { class: 'dialog-body' }, [view]),
+    ]));
     document.body.appendChild(overlay);
   }
 

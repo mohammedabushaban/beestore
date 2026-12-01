@@ -259,17 +259,26 @@
     const genBtn = el('button', { class: 'btn btn-success', onclick: () => _generateRecurring(genMonth, genLabel) }, 'توليد مصاريف ' + genLabel);
     container.appendChild(genBtn);
 
-    const rows = res.data.map(r => [
-      r.description || '-',
-      String(r.dayOfMonth),
-      formatMoney(r.amountMinor),
-      r.active ? 'نشط' : 'غير نشط',
-    ]);
+    const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    const rows = res.data.map(r => {
+      const f = r.frequency || 'monthly';
+      const when = f === 'weekly' ? 'كل ' + WEEKDAYS[Number(r.weekday) || 0]
+        : f === 'yearly' ? 'سنوياً — شهر ' + (r.monthOfYear || 1) + '، يوم ' + r.dayOfMonth
+          : 'شهرياً — يوم ' + r.dayOfMonth;
+      return [
+        r.description || '-',
+        when,
+        formatMoney(r.amountMinor) + (r.basis === 'per_day_amount' ? ' يومياً' : ''),
+        r.allocateDaily ? 'موزّع يومياً' : '—',
+        r.active ? 'نشط' : 'غير نشط',
+      ];
+    });
 
     container.appendChild(el('div', { class: 'table-wrapper' },
       el('table', { class: 'data-table' }, [
         el('thead', {}, el('tr', {}, [
-          el('th', {}, 'الوصف'), el('th', {}, 'اليوم'), el('th', {}, 'المبلغ'), el('th', {}, 'الحالة'),
+          el('th', {}, 'الوصف'), el('th', {}, 'التكرار'), el('th', {}, 'المبلغ'),
+          el('th', {}, 'ربح اليوم'), el('th', {}, 'الحالة'),
         ])),
         el('tbody', {}, rows.map(r => el('tr', {}, r.map(c => el('td', {}, c))))),
       ])
@@ -287,6 +296,11 @@
 
     const amountInput = input('number', '', { min: 0, step: 0.01 });
     const descInput = input('text', '', { placeholder: 'الوصف' });
+    const allocateBox = el('input', { type: 'checkbox' });
+    catSelect.addEventListener('change', () => {
+      const name = catSelect.selectedIndex > 0 ? catSelect.options[catSelect.selectedIndex].text : '';
+      allocateBox.checked = ['إيجار', 'كهرباء', 'ماء', 'إنترنت'].some(k => name.indexOf(k) >= 0);
+    });
     const payeeInput = input('text', '', { placeholder: 'اسم المستفيد / المورد' });
     const dueDateInput = input('date', '');
     const statusSelect = select([
@@ -333,6 +347,8 @@
       formField('الوصف', descInput),
       formField('طريقة الدفع', methodSelect),
       formField('الحساب', accSelect),
+      // v4 R5.2: spread over the days of its month in «ربح اليوم» only.
+      el('label', { class: 'statement-toggle' }, [allocateBox, ' توزيع على أيام الشهر في «ربح اليوم» (مثل الإيجار)']),
       el('button', {
         class: 'btn btn-primary',
         onclick: async () => {
@@ -360,6 +376,7 @@
             paidMinor,
             payee: payeeInput.value.trim(),
             dueDate: dueDateInput.value || null,
+            allocateDaily: allocateBox.checked,
           };
           const settings = await BeeStore.settings.get();
           if (BeeStore.settings.capitalizationWarningNeeded(settings, amount)) {
@@ -467,23 +484,79 @@
     ]);
   }
 
-  function _addRecurring() {
+  // v4 R5.1: recurring templates — frequency, amount basis and whether the
+  // amount is spread over the days of its period in the day view.
+  async function _addRecurring() {
+    const catsRes = await BeeStore.api.expenses.categories();
+    const cats = catsRes.ok ? catsRes.data : [];
+    const categorySelect = select([{ value: '', label: 'بدون تصنيف' }].concat(cats.map(c => ({ value: c.id, label: c.name }))), '');
     const amountInput = input('number', '', { min: 0, step: 0.01 });
+    const frequencySelect = select([
+      { value: 'monthly', label: 'شهري' },
+      { value: 'weekly', label: 'أسبوعي' },
+      { value: 'yearly', label: 'سنوي' },
+    ], 'monthly');
+    const basisSelect = select([
+      { value: 'period_amount', label: 'مبلغ الفترة (مثلاً الإيجار الشهري)' },
+      { value: 'per_day_amount', label: 'مبلغ يومي × أيام الشهر' },
+    ], 'period_amount');
     const dayInput = input('number', '1', { min: 1, max: 31 });
+    const weekdaySelect = select(['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']
+      .map((d, i) => ({ value: String(i), label: d })), '0');
+    const monthSelect = select(Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })), '1');
+    const allocateBox = el('input', { type: 'checkbox' });
     const descInput = input('text', '', { placeholder: 'الوصف' });
+    const basisHint = el('p', { class: 'form-hint' }, '');
+    const dayField = formField('اليوم من الشهر', dayInput);
+    const weekdayField = formField('يوم الأسبوع', weekdaySelect);
+    const monthField = formField('شهر السنة', monthSelect);
+    const basisField = formField('أساس المبلغ', basisSelect);
+
+    const DEFAULT_ALLOC = ['إيجار', 'كهرباء', 'ماء', 'إنترنت'];
+    const syncAllocDefault = () => {
+      const name = (cats.find(c => c.id === categorySelect.value) || {}).name || descInput.value;
+      allocateBox.checked = DEFAULT_ALLOC.some(k => String(name).indexOf(k) >= 0);
+    };
+    const sync = () => {
+      const f = frequencySelect.value;
+      dayField.style.display = f === 'weekly' ? 'none' : '';
+      weekdayField.style.display = f === 'weekly' ? '' : 'none';
+      monthField.style.display = f === 'yearly' ? '' : 'none';
+      basisField.style.display = f === 'monthly' ? '' : 'none';
+      if (f !== 'monthly') basisSelect.value = 'period_amount';
+      basisHint.textContent = basisSelect.value === 'per_day_amount'
+        ? 'يُنشأ سجل واحد كل شهر = المبلغ اليومي × عدد أيام الشهر، فيختلف مجموع الشهر حسب طوله وقد يختلف عن الإيجار الفعلي.'
+        : '';
+    };
+    frequencySelect.addEventListener('change', sync);
+    basisSelect.addEventListener('change', sync);
+    categorySelect.addEventListener('change', syncAllocDefault);
+    sync();
 
     const { overlay } = BeeStore.dialogs.openDialog('مصروف متكرر', [
-      formField('المبلغ', amountInput, true),
-      formField('اليوم من الشهر', dayInput),
+      formField('التصنيف', categorySelect),
       formField('الوصف', descInput),
+      formField('التكرار', frequencySelect),
+      basisField,
+      basisHint,
+      formField('المبلغ', amountInput, true),
+      dayField, weekdayField, monthField,
+      el('label', { class: 'statement-toggle' }, [allocateBox,
+        ' توزيع المبلغ على أيام الفترة في «ربح اليوم» (لا يغيّر النقد ولا ربح الشهر)']),
       el('button', {
         class: 'btn btn-primary',
         onclick: async () => {
           const amount = BeeStore.money.fromMajor(amountInput.value);
           if (amount <= 0) { toast('أدخل مبلغاً صحيحاً', 'error'); return; }
           const res = await BeeStore.api.expenses.createRecurring({
+            categoryId: categorySelect.value || null,
             amountMinor: amount,
+            frequency: frequencySelect.value,
+            basis: basisSelect.value,
             dayOfMonth: Number(dayInput.value) || 1,
+            weekday: Number(weekdaySelect.value) || 0,
+            monthOfYear: Number(monthSelect.value) || 1,
+            allocateDaily: allocateBox.checked,
             description: descInput.value.trim(),
           });
           if (res.ok) { toast('تم الإضافة'); overlay.remove(); render(document.getElementById('page-content')); }

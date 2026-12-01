@@ -58,6 +58,11 @@
       const todayPayments = await this.repo.listRange('customerPayments', today, today);
       const todayBreakdown = BeeStore.ReportsService.breakdownFrom(
         recentSales, todayReturns, todayPayments, today, today);
+      // v4 R5.2: «ربح اليوم (تقدير إداري)» with allocated rent/salaries.
+      let todayDayProfit = null;
+      if (BeeStore.reports.dayProfit && BeeStore.expenses && BeeStore.expenses.dayAllocation) {
+        todayDayProfit = (await BeeStore.reports.dayProfit(today, today)).days[0] || null;
+      }
       const monthPayments = await this.repo.listRange('customerPayments', monthStart, today);
       const monthBreakdown = BeeStore.ReportsService.breakdownFrom(
         recentSales, recentReturns, monthPayments, monthStart, today);
@@ -142,6 +147,7 @@
           returns: todayReturnsMinor,
           invoiceCount: todaySales.length,
           profit: todayProfit,
+          dayProfit: todayDayProfit,
           breakdown: todayBreakdown,
         },
         month: {

@@ -377,8 +377,9 @@
         if (purNumbers.has(p.number)) err('unique', 'رقم مشتريات مكرر: ' + p.number, 'purchase', p.id);
         purNumbers.add(p.number);
         if (p.status === 'void') continue;
-        const sub = (p.lines || []).reduce((a, l) => a + (l.qty || 0) * (l.unitCostMinor || 0), 0);
-        if (sub - (p.discountMinor || 0) !== p.totalMinor) {
+        const sub = (p.lines || []).reduce((a, l) =>
+          a + (l.qty || 0) * (l.unitCostMinor || 0) - (l.lineDiscountMinor || 0), 0);
+        if (sub - (p.discountMinor || 0) + (p.extraCostsMinor || 0) !== p.totalMinor) {
           err('purchase-math', 'مشتريات ' + p.number + ': الإجمالي غير متسق', 'purchase', p.id);
         }
         if ((p.dueMinor || 0) !== p.totalMinor - (p.paidMinor || 0) - (payableReductions[p.id] || 0)) {

@@ -68,22 +68,15 @@
   async function _viewStatement(customerId) {
     const res = await BeeStore.api.customers.statement(customerId);
     if (!res.ok) { toast(res.error.message, 'error'); return; }
-    const { customer, sales, payments, balance } = res.data;
+    const { customer, sales } = res.data;
     const settingsRes = await BeeStore.api.settings.get();
     const settings = settingsRes.ok ? settingsRes.data : {};
 
-    // v2 §5: period-scoped statement with opening/closing balance rows.
+    // v2 §5 + v4 R10: period-scoped chronological ledger with opening and
+    // closing balances and item names in «البيان».
     const range = BeeStore.period ? BeeStore.period.getRange() : null;
-    const inRange = (d) => !range || (d >= range.from && d <= range.to);
-    const periodSales = sales.filter(s => inRange(s.date));
-    const periodPayments = payments.filter(p => inRange(p.date));
-    let opening = null, closing = null;
-    if (range) {
-      const oRes = await BeeStore.api.customers.balance(customerId, BeeStore.dates.addDays(range.from, -1));
-      const cRes = await BeeStore.api.customers.balance(customerId, range.to);
-      if (oRes.ok) opening = oRes.data;
-      if (cRes.ok) closing = cRes.data;
-    }
+    const ledgerRes = await BeeStore.api.customers.ledger(customerId, range ? { from: range.from, to: range.to } : {});
+    if (!ledgerRes.ok) { toast(ledgerRes.error.message, 'error'); return; }
 
     // Owner-only receivable tools (v4 M4): apply a held credit to open
     // invoices, or write off an uncollectible invoice balance.
@@ -93,25 +86,46 @@
       const cr = await BeeStore.api.customers.availableCredit(customerId);
       if (cr.ok) creditMinor = cr.data;
     }
-    const hasOpen = sales.some(s => s.dueMinor > 0);
+    const openSales = sales.filter(s => s.dueMinor > 0);
     const refresh = () => { overlay.remove(); _viewStatement(customerId); };
     const creditBox = isOwner && creditMinor > 0 ? el('div', { class: 'alert alert-info' }, [
       el('span', {}, 'للزبون رصيد دائن ' + formatMoney(creditMinor) +
-        (hasOpen ? ' ويمكن خصمه من فواتيره المفتوحة.' : '.')),
-      hasOpen ? el('button', {
+        (openSales.length ? ' ويمكن خصمه من فواتيره المفتوحة.' : '.')),
+      openSales.length ? el('button', {
         class: 'btn btn-sm btn-primary', style: 'margin-inline-start:8px',
         onclick: async () => {
-          const res = await BeeStore.api.customers.applyCredit(customerId);
-          if (!res.ok) { toast(res.error.message, 'error'); return; }
-          toast('طُبّق ' + formatMoney(res.data.appliedMinor) + ' على ' + res.data.invoices.length + ' فاتورة');
+          const r = await BeeStore.api.customers.applyCredit(customerId);
+          if (!r.ok) { toast(r.error.message, 'error'); return; }
+          toast('طُبّق ' + formatMoney(r.data.appliedMinor) + ' على ' + r.data.invoices.length + ' فاتورة');
           refresh();
         },
       }, 'تطبيق الرصيد على الفواتير') : null,
     ]) : null;
-    const writeOffButton = (sale) => (isOwner && sale.dueMinor > 0 ? el('button', {
-      class: 'btn btn-sm btn-danger',
-      onclick: () => _writeOff(customerId, sale, refresh),
-    }, 'إعدام الدين') : '');
+    const openBox = isOwner && openSales.length ? el('details', { class: 'statement-open' }, [
+      el('summary', {}, 'الفواتير المفتوحة (' + openSales.length + ')'),
+      el('div', { class: 'table-wrapper' }, el('table', { class: 'data-table' }, [
+        el('thead', {}, el('tr', {}, [
+          el('th', {}, 'الرقم'), el('th', {}, 'التاريخ'), el('th', {}, 'الإجمالي'), el('th', {}, 'المتبقي'), el('th', {}, ''),
+        ])),
+        el('tbody', {}, openSales.map(s => el('tr', {}, [
+          el('td', {}, s.number),
+          el('td', { class: 'num' }, formatDocDate(s)),
+          el('td', {}, formatMoney(s.totalMinor)),
+          el('td', {}, formatMoney(s.dueMinor)),
+          el('td', {}, el('button', {
+            class: 'btn btn-sm btn-danger', onclick: () => _writeOff(customerId, s, refresh),
+          }, 'إعدام الدين')),
+        ]))),
+      ])),
+    ]) : null;
+
+    const view = BeeStore.statementView.render(ledgerRes.data, {
+      title: 'كشف حساب: ' + customer.name + (range ? ' (' + BeeStore.period.label() + ')' : ''),
+      fileName: 'كشف-حساب-' + customer.name,
+      storeName: settings.storeNameAr || settings.storeName || '',
+      phone: customer.phone || '',
+      balanceLabel: 'الرصيد (عليه)',
+    });
 
     const overlay = el('div', { class: 'dialog-overlay' });
     const content = el('div', { class: 'dialog dialog-lg' }, [
@@ -119,48 +133,7 @@
         el('h3', {}, 'كشف حساب: ' + customer.name + (range ? ' (' + BeeStore.period.label() + ')' : '')),
         el('button', { class: 'btn-close', onclick: () => overlay.remove() }, '×'),
       ]),
-      el('div', { class: 'dialog-body' }, [
-        opening !== null ? el('p', {}, 'الرصيد الافتتاحي: ' + formatMoney(opening)) : null,
-        el('p', { class: 'text-lg' }, 'الرصيد: ' + formatMoney(closing !== null ? closing : balance)),
-        creditBox,
-        el('h4', {}, 'الفواتير'),
-        el('div', { class: 'table-wrapper' },
-          el('table', { class: 'data-table' }, [
-            el('thead', {}, el('tr', {}, [
-              el('th', {}, 'الرقم'), el('th', {}, 'التاريخ'),
-              el('th', {}, 'الإجمالي'), el('th', {}, 'المتبقي'),
-              isOwner ? el('th', {}, '') : null,
-            ])),
-            el('tbody', {}, periodSales.map(s => el('tr', {}, [
-              el('td', {}, s.number),
-              el('td', { class: 'num' }, formatDocDate(s)),
-              el('td', {}, formatMoney(s.totalMinor)),
-              el('td', {}, formatMoney(s.dueMinor)),
-              isOwner ? el('td', {}, writeOffButton(s)) : null,
-            ]))),
-          ])
-        ),
-        el('h4', {}, 'الدفعات'),
-        el('div', { class: 'table-wrapper' },
-          el('table', { class: 'data-table' }, [
-            el('thead', {}, el('tr', {}, [
-              el('th', {}, 'التاريخ'), el('th', {}, 'المبلغ'), el('th', {}, 'الطريقة'),
-              el('th', {}, 'المحوِّل'), el('th', {}, 'الجوال'), el('th', {}, 'القيد'),
-            ])),
-            el('tbody', {}, periodPayments.map(p => el('tr', {}, [
-              el('td', { class: 'num' }, formatDocDate(p)),
-              el('td', {}, formatMoney(p.amountMinor)),
-              el('td', {}, p.method === 'write_off'
-                ? 'إعدام دين' + (p.note ? ' — ' + p.note : '')
-                : BeeStore.settings.methodLabel(settings, p.method)),
-              el('td', {}, p.payerName || '-'),
-              el('td', {}, p.payerPhone || '-'),
-              el('td', {}, BeeStore.journalView.button(p, { title: 'قيد الدفعة' })),
-            ]))),
-          ])
-        ),
-        closing !== null ? el('p', { class: 'total-final' }, 'الرصيد الختامي: ' + formatMoney(closing)) : null,
-      ]),
+      el('div', { class: 'dialog-body' }, [creditBox, view, openBox]),
     ]);
     overlay.appendChild(content);
     document.body.appendChild(overlay);

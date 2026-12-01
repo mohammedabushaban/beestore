@@ -2456,3 +2456,13 @@ html.large-font .page-title { font-size: 1.5rem; }
   .invoices-desktop { display: none; }
   .invoices-cards { display: block; }
 }
+
+/* v4 R10 (M8): statement ledger. */
+.statement-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.statement-toggle { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-weight: 600; }
+.statement-table tr.statement-opening td,
+.statement-table tr.statement-closing td { font-weight: 700; background: var(--ink-50); }
+.statement-table tr.statement-item td { font-size: 0.82rem; color: var(--ink-600); background: var(--ink-50); }
+.statement-open { margin-top: 12px; }
+.nowrap, .statement-table td:nth-child(3) { white-space: nowrap; }
+.statement-open summary { cursor: pointer; font-weight: 700; }

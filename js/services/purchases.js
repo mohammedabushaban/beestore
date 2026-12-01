@@ -69,8 +69,14 @@
           if (unitCostMinor < 0) {
             throw BeeStore.errors.err('VALIDATION', 'تكلفة الصنف لا يمكن أن تكون سالبة');
           }
+          const product = await tx.get('products', variant.productId);
           lines.push({
             variantId: variant.id,
+            // v4 R10: name snapshot so statements read the item as bought.
+            productName: product ? product.name : '',
+            size: variant.size || '',
+            color: variant.color || '',
+            itemCode: variant.itemCode || '',
             qty,
             unitCostMinor,
             returnedQty: 0,

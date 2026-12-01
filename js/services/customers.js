@@ -2,6 +2,69 @@
   'use strict';
   const BeeStore = root.BeeStore || (root.BeeStore = {});
 
+
+  // v4 R10 (M8): readable item summary for statement rows —
+  // «اسم الصنف (مقاس/لون) × الكمية» for the first two lines, «+N أخرى» after.
+  function itemsSummary(lines) {
+    const list = (lines || []).filter(l => l && Number(l.qty));
+    const name = (l) => {
+      const variant = [l.size, l.color].filter(Boolean).join('/');
+      return (l.productName || 'صنف') + (variant ? ' (' + variant + ')' : '') + ' × ' + l.qty;
+    };
+    const shown = list.slice(0, 2).map(name).join('، ');
+    return list.length > 2 ? shown + ' + ' + (list.length - 2) + ' أخرى' : shown;
+  }
+
+  function itemDetails(lines, priceKey) {
+    return (lines || []).filter(l => l && Number(l.qty)).map(l => {
+      const qty = Number(l.qty) || 0;
+      const unit = Math.round(Number(l[priceKey]) || 0);
+      const total = l.lineTotalMinor != null ? Math.round(Number(l.lineTotalMinor) || 0)
+        : l.lineRefundMinor != null ? Math.round(Number(l.lineRefundMinor) || 0)
+          : l.inventoryValueMinor != null ? Math.round(Number(l.inventoryValueMinor) || 0)
+            : unit * qty;
+      return {
+        name: l.productName || 'صنف',
+        variant: [l.size, l.color].filter(Boolean).join('/'),
+        code: l.itemCode || '',
+        qty, unitPriceMinor: unit, lineTotalMinor: total,
+      };
+    });
+  }
+
+  // Chronological order: business date, then time, then creation.
+  function byDateTime(a, b) {
+    return String(a.date || '').localeCompare(String(b.date || '')) ||
+      String(a.time || '').localeCompare(String(b.time || '')) ||
+      String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+      (a.order || 0) - (b.order || 0);
+  }
+
+  // Running balance with opening (before `from`) and closing rows.
+  function runLedger(rows, from, to, openingMinor) {
+    rows.sort(byDateTime);
+    let opening = openingMinor;
+    const inRange = [];
+    for (const r of rows) {
+      if (to && r.date > to) continue;
+      if (from && r.date < from) { opening += r.debitMinor - r.creditMinor; continue; }
+      inRange.push(r);
+    }
+    let running = opening;
+    for (const r of inRange) {
+      running += r.debitMinor - r.creditMinor;
+      r.balanceMinor = running;
+    }
+    return {
+      from: from || null, to: to || null,
+      openingMinor: opening,
+      rows: inRange,
+      debitMinor: inRange.reduce((s, r) => s + r.debitMinor, 0),
+      creditMinor: inRange.reduce((s, r) => s + r.creditMinor, 0),
+      closingMinor: running,
+    };
+  }
+
   class CustomersService {
     constructor(repo) {
       this.repo = repo;
@@ -151,6 +214,77 @@
       sales.sort((a, b) => a.date.localeCompare(b.date));
       payments.sort((a, b) => a.date.localeCompare(b.date));
       return { customer, sales, payments, returns, balance: await this.balance(customerId) };
+    }
+
+    /**
+     * v4 R10 (M8): customer statement as a chronological ledger —
+     * التاريخ والوقت | النوع | رقم المستند | البيان | مدين | دائن | الرصيد —
+     * with opening and closing balances. Debit = the customer owes more.
+     * The closing balance equals balance(customerId, to). Each row carries
+     * its item lines (`items`) for the "show items" toggle.
+     * @param {string} customerId customer id
+     * @param {object} [options] {from,to}
+     * @returns {Promise<object|null>} {customer, openingMinor, rows, closingMinor, ...}
+     */
+    async ledger(customerId, options) {
+      options = options || {};
+      const customer = await this.repo.get('customers', customerId);
+      if (!customer) return null;
+      const settings = (await this.repo.get('meta', 'settings')) || {};
+      const methodLabel = (m) => (BeeStore.settings && BeeStore.settings.methodLabel
+        ? BeeStore.settings.methodLabel(settings, m) : m) || m || '';
+      const rows = [];
+      let order = 0;
+      const push = (row) => rows.push({ debitMinor: 0, creditMinor: 0, items: [], order: order++, ...row });
+      const sales = (await this.repo.query('sales', 'customerId', customerId)).filter(s => s.status !== 'void');
+      for (const s of sales) {
+        push({
+          date: s.date, time: s.time, createdAt: s.createdAt, type: 'sale', typeLabel: 'فاتورة بيع',
+          number: s.number, docId: s.id, description: itemsSummary(s.lines),
+          items: itemDetails(s.lines, 'unitPriceMinor'), debitMinor: Math.round(Number(s.totalMinor) || 0),
+        });
+        for (const p of (s.payments || [])) {
+          const applied = p.appliedMinor != null ? Number(p.appliedMinor) || 0 : Number(p.amountMinor) || 0;
+          if (applied <= 0) continue;
+          push({
+            date: p.date || s.date, time: (p.date || s.date) === s.date ? s.time : (p.time || ''),
+            createdAt: s.createdAt, type: 'sale_payment', typeLabel: 'دفعة على فاتورة',
+            number: s.number, docId: s.id, description: 'دفعة ' + methodLabel(p.method), creditMinor: applied,
+          });
+        }
+        if (s.overpaymentMode === 'customer_credit' && Number(s.overpaymentMinor) > 0) {
+          push({
+            date: s.date, time: s.time, createdAt: s.createdAt, type: 'credit', typeLabel: 'رصيد للزبون',
+            number: s.number, docId: s.id, description: 'مبلغ زائد حُفظ رصيداً للزبون',
+            creditMinor: Math.round(Number(s.overpaymentMinor) || 0),
+          });
+        }
+      }
+      for (const p of await this.repo.query('customerPayments', 'customerId', customerId)) {
+        const writeOff = p.method === 'write_off';
+        push({
+          date: p.date, time: p.time, createdAt: p.createdAt,
+          type: writeOff ? 'write_off' : 'payment', typeLabel: writeOff ? 'إعدام دين' : 'دفعة',
+          number: '', docId: p.id,
+          description: writeOff ? 'إعدام دين' + (p.note ? ' — ' + p.note : '')
+            : 'دفعة ' + methodLabel(p.method) + (p.payerName ? ' — ' + p.payerName : ''),
+          creditMinor: Math.round(Number(p.amountMinor) || 0),
+        });
+      }
+      for (const r of await this.repo.query('salesReturns', 'customerId', customerId)) {
+        const affects = r.refundMode === 'customer_credit' || r.refundMode === 'exchange';
+        const mode = r.refundMode === 'customer_credit' ? 'رصيد للزبون'
+          : r.refundMode === 'exchange' ? 'استبدال' : 'استرداد نقدي (لا يغيّر الرصيد)';
+        push({
+          date: r.date, time: r.time, createdAt: r.createdAt, type: 'return', typeLabel: 'مرتجع',
+          number: r.number, docId: r.id, description: itemsSummary(r.lines) + ' — ' + mode,
+          items: itemDetails(r.lines, 'unitPriceMinor'),
+          creditMinor: affects ? Math.round(Number(r.refundMinor) || 0) : 0,
+        });
+      }
+      const opening = Math.round(Number(customer.openingBalanceMinor) || 0);
+      const ledger = runLedger(rows, options.from, options.to, opening);
+      return { customer, partyType: 'customer', ...ledger };
     }
 
     async receivePayment(data) {

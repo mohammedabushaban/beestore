@@ -83,6 +83,7 @@
           el('td', { style: 'direction:ltr;text-align:start;' }, v.barcode || v.sku || '—'),
           el('td', {}, formatMoney(v.priceMinor)),
           el('td', { class: low ? 'text-danger' : '' }, String(v.quantity)),
+          el('td', {}, BeeStore.itemCard ? BeeStore.itemCard.button(v.id) : null),
         ]);
       });
       listDiv.innerHTML = '';
@@ -94,7 +95,7 @@
         el('thead', {}, el('tr', {}, [
           el('th', {}, 'الصنف'), el('th', {}, 'الرمز'), el('th', {}, 'المقاس'),
           el('th', {}, 'اللون'), el('th', {}, 'الباركود'), el('th', {}, 'السعر'),
-          el('th', {}, 'المتوفر'),
+          el('th', {}, 'المتوفر'), el('th', {}, ''),
         ])),
         el('tbody', {}, rows),
       ])));
@@ -406,10 +407,13 @@
       }, [
         el('span', {}, [v.itemCode || '—', ' · ', v.size || '—', ' / ', v.color || '—',
           ' · ', String(v.quantity), ' · ', formatMoney(v.priceMinor)].join('')),
-        el('button', {
-          class: 'btn btn-sm btn-secondary',
-          onclick: () => { overlay.remove(); _editVariant(v.id); },
-        }, 'تعديل'),
+        el('div', { class: 'row-actions' }, [
+          BeeStore.itemCard ? BeeStore.itemCard.button(v.id) : null,
+          el('button', {
+            class: 'btn btn-sm btn-secondary',
+            onclick: () => { overlay.remove(); _editVariant(v.id); },
+          }, 'تعديل'),
+        ]),
       ]));
       const { overlay } = BeeStore.dialogs.openDialog('أصناف: ' + product.name,
         rows.length > 0 ? rows : [el('p', { class: 'empty-state' }, 'لا توجد أصناف.')],
@@ -485,7 +489,10 @@
         String(v.quantity),
         formatMoney(v.costMinor),
         formatMoney(v.priceMinor),
-        el('button', { class: 'btn btn-sm btn-secondary', onclick: () => _editVariant(v.id) }, 'تعديل'),
+        el('div', { class: 'row-actions' }, [
+          el('button', { class: 'btn btn-sm btn-secondary', onclick: () => _editVariant(v.id) }, 'تعديل'),
+          BeeStore.itemCard ? BeeStore.itemCard.button(v.id) : null,
+        ]),
       ];
     });
 

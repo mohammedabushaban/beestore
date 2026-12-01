@@ -349,6 +349,7 @@
 
     stock = {
       movements: async (variantId) => ok(await BeeStore.stock.movements(variantId)),
+      itemCard: async (variantId, options) => ok(await BeeStore.stock.itemCard(variantId, options)),
       valueAsOf: async (date) => ok(await BeeStore.stock.valueAsOf(date)),
       adjust: async (variantId, qtyChange, reason, date, note) => ok(await BeeStore.stock.adjust(variantId, qtyChange, reason, date, note)),
       stocktake: async (items, date) => ok(await BeeStore.stock.stocktake(items, date)),
@@ -388,6 +389,7 @@
       update: async (id, patch) => ok(await BeeStore.customers.update(id, patch)),
       balance: async (id, asOf) => ok(await BeeStore.customers.balance(id, asOf)),
       statement: async (id) => ok(await BeeStore.customers.statement(id)),
+      ledger: async (id, options) => ok(await BeeStore.customers.ledger(id, options)),
       receivePayment: async (data) => ok(await BeeStore.customers.receivePayment(data)),
       writeOff: async (data) => ok(await BeeStore.customers.writeOff(data)),
       availableCredit: async (customerId) => ok(await BeeStore.customers.availableCredit(BeeStore.customers.repo, customerId)),
@@ -398,6 +400,7 @@
     suppliers = {
       list: async () => ok(await BeeStore.suppliers.list()),
       statement: async (id) => ok(await BeeStore.suppliers.statement(id)),
+      ledger: async (id, options) => ok(await BeeStore.suppliers.ledger(id, options)),
       get: async (id) => ok(await BeeStore.suppliers.get(id)),
       create: async (data) => ok(await BeeStore.suppliers.create(data)),
       update: async (id, patch) => ok(await BeeStore.suppliers.update(id, patch)),

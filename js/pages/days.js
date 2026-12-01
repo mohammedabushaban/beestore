@@ -200,6 +200,8 @@
       return [
         el('span', { style: 'font-weight:700;' }, formatDate(row.date)),
         _money(row.salesMinor),
+        _money(row.creditMinor || 0),
+        _money(row.collectionsMinor || 0),
         String(row.invoicesCount),
         _money(row.returnsMinor),
         _money(row.expensesMinor),
@@ -215,7 +217,7 @@
       rows.length === 0
         ? el('p', { class: 'empty-state' }, 'لا توجد أيام في هذا الشهر')
         : _table([
-          'التاريخ', 'المبيعات', 'فواتير', 'مرتجعات', 'مصاريف',
+          'التاريخ', 'المبيعات (مفوترة)', 'منها آجل', 'تحصيل ذمم', 'فواتير', 'مرتجعات', 'مصاريف',
           'صافي حركة النقد', 'الحالة', 'الفرق', 'إجراءات',
         ], rows),
     ]));
@@ -348,7 +350,12 @@
     ]));
 
     wrap.appendChild(el('div', { class: 'cards-grid day-report-kpis' }, [
-      _stat('إجمالي المبيعات', _money(report.totalSalesMinor), report.invoicesCount + ' فاتورة'),
+      _stat('إجمالي المبيعات (مفوترة)', _money(report.totalSalesMinor), report.invoicesCount + ' فاتورة' +
+        (report.breakdown ? ' • مقبوض ' + _money(report.breakdown.collectedAtSaleMinor) +
+          ' • آجل ' + _money(report.breakdown.creditMinor) : '')),
+      report.breakdown ? _stat('المقبوض اليوم', _money(report.breakdown.receivedMinor),
+        'عند البيع ' + _money(report.breakdown.collectedAtSaleMinor) + ' • تحصيل ذمم ' +
+        _money(report.breakdown.collectedReceivablesMinor + report.breakdown.advancesMinor)) : null,
       _stat('متوسط الفاتورة', _money(report.averageInvoiceMinor), ''),
       _stat('المتوقع في الصندوق', _money(report.expectedCashMinor), 'الرصيد الافتتاحي ' + _money(report.openingCashMinor)),
       _stat('المعدود', report.countedCashMinor === null || report.countedCashMinor === undefined
@@ -374,7 +381,10 @@
         el('h4', {}, 'تحصيلات الزبائن'),
         collectionRows.length ? _table(['الطريقة', 'المبلغ'], collectionRows)
           : el('p', { class: 'empty-state' }, 'لا تحصيلات'),
-        el('p', { class: 'form-hint' }, 'ديون جديدة اليوم: ' + _money(report.openCreditMinor)),
+        el('p', { class: 'form-hint' }, 'ذمم جديدة اليوم (آجل): ' +
+          _money(report.breakdown ? report.breakdown.newReceivablesMinor : report.openCreditMinor) +
+          (report.breakdown ? ' • ذمم محصّلة: ' + _money(report.breakdown.collectedReceivablesMinor) : '') +
+          (report.breakdown && report.breakdown.writtenOffMinor ? ' • ديون معدومة: ' + _money(report.breakdown.writtenOffMinor) : '')),
       ]),
     ]));
 
@@ -597,7 +607,10 @@
           'الصندوق: ' + (preview.cashDrawerAccountName || '—') + ' — المتوقع محسوب من رصيد الصندوق آخر اليوم قبل سجلات الإقفال.'),
         _table(['البند', 'المبلغ'], [
           _kv('الرصيد الافتتاحي', _money(preview.openingCashMinor)),
-          _kv('إجمالي المبيعات', _money(preview.totalSalesMinor) + ' (' + preview.invoicesCount + ' فاتورة)'),
+          _kv('إجمالي المبيعات (مفوترة)', _money(preview.totalSalesMinor) + ' (' + preview.invoicesCount + ' فاتورة)'),
+          ...(preview.breakdown ? [
+            _kv('  منها آجل (لا يدخل الصندوق)', _money(preview.breakdown.creditMinor)),
+          ] : []),
           ...Object.keys(preview.salesByMethod || {}).map(method =>
             _kv('  ' + (BeeStore.settings.methodLabel(settings, method) || method) + ' (صافي)',
               _money(preview.salesByMethod[method]))),

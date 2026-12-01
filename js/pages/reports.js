@@ -325,7 +325,12 @@
       }
       out.appendChild(el('div', { class: 'card' }, [
         el('h4', {}, 'الزبائن والرواتب'),
-        el('p', {}, 'ديون جديدة: ' + formatMoney(d.customers.newCredit) + ' — تحصيلات: ' + formatMoney(d.customers.collected)),
+        d.salesBreakdown ? el('p', {}, 'المبيعات (مفوترة، بعد المرتجعات): ' + formatMoney(d.salesBreakdown.invoicedMinor) +
+          ' — منها مقبوض عند البيع ' + formatMoney(d.salesBreakdown.collectedAtSaleMinor) +
+          ' وآجل ' + formatMoney(d.salesBreakdown.creditMinor)) : null,
+        d.salesBreakdown ? el('p', {}, 'المقبوض من الزبائن هذا الشهر: ' + formatMoney(d.salesBreakdown.receivedMinor)) : null,
+        el('p', {}, 'ذمم جديدة: ' + formatMoney(d.customers.newCredit) + ' — ذمم محصّلة: ' + formatMoney(d.customers.collected) +
+          (d.customers.writtenOff ? ' — ديون معدومة: ' + formatMoney(d.customers.writtenOff) : '')),
         el('p', {}, 'سجلات الرواتب للشهر: ' + d.payroll.length),
       ]));
       out.appendChild(el('button', { class: 'btn btn-info no-print', onclick: () => window.print() }, 'طباعة'));

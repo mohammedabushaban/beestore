@@ -2427,3 +2427,32 @@ html.large-font .page-title { font-size: 1.5rem; }
   .data-table tbody tr:hover { background: transparent; }
   .page-title { display: none; }
 }
+
+/* v4 R7 (M5): invoices table — payment chips, struck-through voids, and a
+   card layout on phones instead of a wide table. */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.chip {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 0.78rem; font-weight: 600; line-height: 1.6;
+  background: var(--ink-100); color: var(--ink-700); border: 1px solid var(--ink-200);
+}
+.chip-method { background: var(--amber-50); border-color: var(--amber-200); color: var(--amber-700); }
+.chip-credit { background: #FEF2F2; border-color: #FECACA; color: #B91C1C; }
+.chip-partial { background: #FFF7ED; border-color: #FED7AA; color: #C2410C; }
+.cell-sub { font-size: 0.78rem; color: var(--ink-500); }
+.customer-cell.is-walk-in { color: var(--ink-500); }
+.invoices-table .row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Strike the data cells only: text-decoration is inherited, so the status
+   and actions cells (last two) are left out instead of being "undone". */
+.invoices-table .row-void td:nth-child(-n+7),
+.invoice-card.row-void .invoice-card-line .num,
+.invoice-card.row-void .customer-cell {
+  text-decoration: line-through; color: var(--ink-400);
+}
+.invoices-cards { display: none; }
+.invoice-card { margin-bottom: 8px; padding: 10px 12px; }
+.invoice-card-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+@media (max-width: 700px) {
+  .invoices-desktop { display: none; }
+  .invoices-cards { display: block; }
+}

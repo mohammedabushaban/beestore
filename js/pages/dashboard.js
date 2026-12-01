@@ -50,7 +50,7 @@
     // v2 §12.3: each block is an isolated widget — one failure can't blank the rest.
     await safeWidget(container, async () => {
       const cards = el('div', { class: 'cards-grid' }, [
-        _card('مبيعات اليوم', formatMoney(d.today.revenue), d.today.invoiceCount + ' فاتورة', '💰'),
+        _todaySalesCard(d.today),
         _card('مبيعات الشهر', formatMoney(d.month.revenue), prev ? 'الشهر الماضي: ' + formatMoney(prev.netSales) + arrow(d.month.revenue, prev.netSales) : '', '📈'),
         _card('ربح المبيعات', formatMoney(d.month.salesProfit), 'بعد المصاريف التشغيلية — قبل الفروقات', '🧾'),
         _card('فروقات مخزون/صندوق', formatMoney(d.month.gains), d.month.gains === 0 ? 'لا توجد فروقات هذا الشهر' : 'تُضاف إلى ربح المبيعات', '⚖️'),
@@ -159,6 +159,45 @@
     setTimeout(() => {
       _renderCharts(d);
     }, 100);
+  }
+
+  // v4 R6 (M4): "مبيعات اليوم" shows invoiced sales with the received/credit
+  // split; a toggle switches the headline to money actually received.
+  const VIEW_KEY = 'beestore.dashboard.salesView';
+  function _salesView() {
+    try { return localStorage.getItem(VIEW_KEY) === 'received' ? 'received' : 'invoiced'; } catch (e) { return 'invoiced'; }
+  }
+  function _todaySalesCard(today) {
+    const b = today.breakdown;
+    const card = el('div', { class: 'card stat-card' });
+    const draw = () => {
+      const view = _salesView();
+      card.innerHTML = '';
+      const received = view === 'received';
+      card.appendChild(el('div', { class: 'stat-card-head' }, [
+        el('div', { class: 'stat-title' }, received ? 'المقبوض اليوم' : 'مبيعات اليوم (مفوترة)'),
+        el('div', { class: 'stat-card-icon' }, received ? '💵' : '💰'),
+      ]));
+      card.appendChild(el('div', { class: 'stat-value' },
+        formatMoney(received && b ? b.receivedMinor : today.revenue)));
+      if (b) {
+        card.appendChild(el('div', { class: 'stat-sub' }, received
+          ? 'عند البيع ' + formatMoney(b.collectedAtSaleMinor) + ' • تحصيل ذمم ' + formatMoney(b.collectedReceivablesMinor + b.advancesMinor)
+          : 'مقبوض ' + formatMoney(b.collectedAtSaleMinor) + ' • آجل ' + formatMoney(b.creditMinor) +
+            ' • ' + today.invoiceCount + ' فاتورة'));
+        card.appendChild(el('button', {
+          class: 'btn btn-sm btn-secondary', type: 'button', style: 'margin-top:6px',
+          onclick: () => {
+            try { localStorage.setItem(VIEW_KEY, received ? 'invoiced' : 'received'); } catch (e) { /* per-viewer only */ }
+            draw();
+          },
+        }, received ? 'عرض: المفوترة' : 'عرض: المقبوضة'));
+      } else {
+        card.appendChild(el('div', { class: 'stat-sub' }, today.invoiceCount + ' فاتورة'));
+      }
+    };
+    draw();
+    return card;
   }
 
   function _card(title, value, sub, icon) {
@@ -561,7 +600,9 @@
       'ملف الكاشير: تظهر هنا مبيعاتك اليوم فقط. التكلفة والأرباح والتقارير والإعدادات غير متاحة في هذا الملف.'));
 
     container.appendChild(el('div', { class: 'cards-grid' }, [
-      _card('مبيعاتي اليوم', formatMoney(t.revenue || 0), (t.invoiceCount || 0) + ' فاتورة', '🧾'),
+      _card('مبيعاتي اليوم', formatMoney(t.revenue || 0), (t.invoiceCount || 0) + ' فاتورة' +
+        (t.breakdown ? ' • مقبوض ' + formatMoney(t.breakdown.collectedAtSaleMinor) +
+          ' • آجل ' + formatMoney(t.breakdown.creditMinor) : ''), '🧾'),
       _card('المرتجعات اليوم', formatMoney(t.returns || 0), null, '↩️'),
       _card('إجمالي الفواتير', formatMoney(t.grossSales || 0), null, '💵'),
       _card('أصناف منخفضة المخزون', String(d.lowStockCount || 0), 'تحتاج متابعة من المالك', '📦'),

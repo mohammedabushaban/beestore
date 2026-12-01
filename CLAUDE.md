@@ -58,7 +58,11 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   supplier quick-add/invoice no, line discount, landed `extraCostsMinor`
   (into inventory; returns refund `supplierValueMinor`), optional new price,
   `purchases.marginCheck` → «تحديث سعر البيع؟», `purchaseDrafts` (localStorage).
-- Node suite: 47 test files / 323 tests pass
+- v4 M10 done (2026-12-01): recurring templates with `frequency`/`basis`/
+  `allocateDaily`, `expenses.dayShares` + `dayAllocation`, `reports.dayProfit`
+  («ربح اليوم (تقدير إداري)» on Day Report, dashboard, days table); setting
+  `dayViewAllocation.salaries` ('daily' | 'none'). Cash and month P&L unchanged.
+- Node suite: 48 test files / 327 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
   `ui-purchases.html` 6/6, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
@@ -69,8 +73,7 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   regenerate `sw.js`.
 
 ## Not yet done
-- **v4 milestones**: M6 date-time (rest, see above), M10 recurring
-  expenses + daily allocation, M11 migration/regression sweep, M12 (replaced
+- **v4 milestones**: M6 date-time (rest, see above), M11 migration/regression sweep, M12 (replaced
   by v5 journal).
 
 ## Notes

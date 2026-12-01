@@ -214,6 +214,81 @@
       return ReportsService.breakdownFrom(sales, returns, payments, from, to);
     }
 
+    /**
+     * v4 R5.2: «ربح اليوم (تقدير إداري)» per day = gross profit of the day −
+     * day shares of allocated expenses − other expenses dated that day − day
+     * share of salaries (setting `dayViewAllocation.salaries`: 'daily'
+     * default | 'none'). A management view only: cash and month P&L never
+     * change, and a month's allocated and direct expense lines sum to the
+     * month's expenses.
+     * @param {string} from YYYY-MM-DD
+     * @param {string} to YYYY-MM-DD
+     * @returns {Promise<object>} {days: [{date, grossProfitMinor, allocatedExpensesMinor, directExpensesMinor, salariesMinor, profitMinor, items}]}
+     */
+    async dayProfit(from, to) {
+      to = to || from;
+      const n = (v) => Math.round(Number(v) || 0);
+      const settings = (await this.repo.get('meta', 'settings')) || {};
+      const salaryMode = ((settings.dayViewAllocation || {}).salaries) === 'none' ? 'none' : 'daily';
+      const days = {};
+      const ensure = (d) => days[d] || (days[d] = {
+        date: d, revenueMinor: 0, cogsMinor: 0, grossProfitMinor: 0,
+        allocatedExpensesMinor: 0, directExpensesMinor: 0, salariesMinor: 0, profitMinor: 0, items: [],
+      });
+      for (let d = from; d <= to; d = BeeStore.dates.addDays(d, 1)) ensure(d);
+      const [sales, returns] = await Promise.all([
+        this.repo.listRange('sales', from, to, s => s.status !== 'void'),
+        this.repo.listRange('salesReturns', from, to),
+      ]);
+      for (const s of sales) {
+        const row = ensure(s.date);
+        row.revenueMinor += n(s.totalMinor) - n(s.taxMinor);
+        for (const l of (s.lines || [])) {
+          row.cogsMinor += l.cogsMinor != null ? n(l.cogsMinor) : n(l.unitCostMinor) * (Number(l.qty) || 0);
+        }
+      }
+      for (const r of returns) {
+        const row = ensure(r.date);
+        row.revenueMinor -= n(r.refundMinor) - n(r.taxMinor);
+        for (const l of (r.lines || [])) {
+          if (l.restock) row.cogsMinor -= l.restockCostMinor != null ? n(l.restockCostMinor) : n(l.unitCostMinor) * (Number(l.qty) || 0);
+        }
+      }
+      const alloc = await BeeStore.expenses.dayAllocation(from, to);
+      for (const d of Object.keys(alloc.byDay)) {
+        const a = alloc.byDay[d];
+        const row = ensure(d);
+        row.allocatedExpensesMinor += a.allocatedMinor;
+        row.directExpensesMinor += a.directMinor;
+        row.items.push(...a.items);
+      }
+      if (salaryMode === 'daily') {
+        const payroll = await this.repo.listRange('payroll', from.slice(0, 7), to.slice(0, 7));
+        for (const p of payroll) {
+          if (!p.month) continue;
+          const total = n(p.baseMinor) + n(p.bonusMinor) + n(p.overtimeMinor) - n(p.deductionsMinor) +
+            n(p.employerCostMinor) + n(p.endOfServiceMinor);
+          if (total <= 0) continue;
+          const range = BeeStore.dates.monthRange(p.month);
+          const list = [];
+          for (let d = range.from; d <= range.to; d = BeeStore.dates.addDays(d, 1)) list.push(d);
+          const shares = BeeStore.expenses.dayShares(total, list.length);
+          list.forEach((d, i) => {
+            if (d < from || d > to) return;
+            const row = ensure(d);
+            row.salariesMinor += shares[i];
+          });
+        }
+      }
+      const out = Object.values(days).sort((a, b) => a.date.localeCompare(b.date));
+      for (const row of out) {
+        row.grossProfitMinor = row.revenueMinor - row.cogsMinor;
+        row.profitMinor = row.grossProfitMinor - row.allocatedExpensesMinor -
+          row.directExpensesMinor - row.salariesMinor;
+      }
+      return { from, to, salaryMode, days: out };
+    }
+
     async salesReport(from, to, groupBy) {
       const sales = await this.repo.listRange('sales', from, to, s => s.status !== 'void');
       const returns = await this.repo.listRange('salesReturns', from, to);

@@ -538,6 +538,7 @@
       monthReview: async (month) => ok(await BeeStore.reports.monthReview(month)),
       yearOverview: async (year) => ok(await BeeStore.reports.yearOverview(year)),
       profitCashReconciliation: async (month) => ok(await BeeStore.reports.profitCashReconciliation(month)),
+      dayProfit: async (from, to) => ok(await BeeStore.reports.dayProfit(from, to)),
       compareMonths: async (a, b) => ok(await BeeStore.reports.compareMonths(a, b)),
       salesReport: async (from, to, groupBy) => ok(await BeeStore.reports.salesReport(from, to, groupBy)),
       inventoryValuation: async () => ok(await BeeStore.reports.inventoryValuation()),

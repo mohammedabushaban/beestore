@@ -811,6 +811,12 @@
         else row.cashOutMinor += -Number(a.amountMinor);
       }
 
+      if (BeeStore.reports && BeeStore.reports.dayProfit && BeeStore.expenses && BeeStore.expenses.dayAllocation) {
+        const profits = await BeeStore.reports.dayProfit(from, to);
+        for (const p of profits.days) {
+          if (byDay[p.date]) byDay[p.date].dayProfitMinor = p.profitMinor;
+        }
+      }
       const days = Object.values(byDay).sort((a, b) => b.date.localeCompare(a.date));
       let closedCount = 0;
       let totalDifferenceMinor = 0;
@@ -958,6 +964,11 @@
       const topItems = Object.values(topMap).sort((a, b) => b.qty - a.qty).slice(0, 5);
 
       const breakdown = await this._dayBreakdown(d);
+      // v4 R5.2: management estimate of the day's profit (never cash).
+      let dayProfit = null;
+      if (BeeStore.reports && BeeStore.reports.dayProfit && BeeStore.expenses && BeeStore.expenses.dayAllocation) {
+        dayProfit = (await BeeStore.reports.dayProfit(d, d)).days[0] || null;
+      }
 
       const variants = await this.repo.list('variants');
       const threshold = Number(settings.defaultLowStockThreshold) || 3;
@@ -990,6 +1001,7 @@
         lowStock,
         openCreditMinor: roundMinor(newCreditMinor),
         breakdown,
+        dayProfit,
         externalWarnings: Object.keys(figures.externalDifferences || {})
           .map(method => ({ method, differenceMinor: figures.externalDifferences[method] })),
       };

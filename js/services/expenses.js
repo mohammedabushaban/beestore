@@ -14,6 +14,8 @@
   ];
 
   const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+  // v4 R5.1: allocated over the days of the period by default.
+  const DAILY_ALLOCATION_DEFAULT = ['إيجار', 'كهرباء', 'ماء', 'إنترنت'];
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
   class ExpensesService {
@@ -66,6 +68,87 @@
 
     spreadMonths(expense) {
       return this.spreadShares(expense).map(s => s.month);
+    }
+
+    /**
+     * v4 R5.1: splits an amount over `days` days — the same whole share each
+     * day, the rounding remainder on the LAST day — so the days sum exactly
+     * to the amount (3,000.00 over 31 days → 96.77 × 30 + 96.90).
+     * @param {number} amountMinor amount
+     * @param {number} days number of days (>= 1)
+     * @returns {number[]} shares in day order
+     */
+    dayShares(amountMinor, days) {
+      const n = Math.max(1, Math.floor(Number(days) || 1));
+      const total = Math.round(Number(amountMinor) || 0);
+      const base = Math.floor(total / n);
+      const out = new Array(n).fill(base);
+      out[n - 1] = total - base * (n - 1);
+      return out;
+    }
+
+    /**
+     * v4 R5.2: is this expense spread over the days of its period in the
+     * day view? Spread (multi-month) expenses always are; others when the
+     * expense (or its recurring template) asks for it.
+     */
+    _allocatedDaily(expense) {
+      if (!expense || expense.voided) return false;
+      if ((expense.allocation || {}).mode === 'spread') return true;
+      return !!(expense.dailyAllocation && expense.dailyAllocation.enabled);
+    }
+
+    /**
+     * v4 R5.2: day-view allocation for the days from..to (management view
+     * only — cash and month totals never change). Each expense month share
+     * is spread over the days of its service period inside that month (the
+     * whole month for monthly/spread records, the week for weekly ones), so
+     * a month's day shares always sum to its P&L. Non-allocated expenses
+     * count fully on their own date.
+     * @param {string} from YYYY-MM-DD
+     * @param {string} to YYYY-MM-DD
+     * @returns {Promise<object>} {byDay: {date: {allocatedMinor, directMinor, items[]}}}
+     */
+    async dayAllocation(from, to) {
+      const byDay = {};
+      const ensure = (d) => byDay[d] || (byDay[d] = { date: d, allocatedMinor: 0, directMinor: 0, items: [] });
+      for (let d = from; d <= to; d = BeeStore.dates.addDays(d, 1)) ensure(d);
+      const fromMonth = from.slice(0, 7);
+      const toMonth = to.slice(0, 7);
+      const expenses = await this.repo.list('expenses',
+        e => !e.voided && e.categoryName !== 'رواتب');
+      for (const e of expenses) {
+        const label = e.description || e.categoryName || 'مصروف';
+        if (!this._allocatedDaily(e)) {
+          if (e.date >= from && e.date <= to) {
+            const row = ensure(e.date);
+            row.directMinor += Math.round(Number(e.amountMinor) || 0);
+            row.items.push({ expenseId: e.id, label, kind: 'direct', amountMinor: Math.round(Number(e.amountMinor) || 0) });
+          }
+          continue;
+        }
+        for (const share of this.spreadShares(e)) {
+          if (share.month < fromMonth || share.month > toMonth) continue;
+          const range = BeeStore.dates.monthRange(share.month);
+          let start = range.from;
+          let end = range.to;
+          const period = e.dailyAllocation || {};
+          if ((e.allocation || {}).mode !== 'spread' && period.periodStart && period.periodEnd) {
+            start = period.periodStart > range.from ? period.periodStart : range.from;
+            end = period.periodEnd < range.to ? period.periodEnd : range.to;
+          }
+          const days = [];
+          for (let d = start; d <= end; d = BeeStore.dates.addDays(d, 1)) days.push(d);
+          const shares = this.dayShares(share.amountMinor, days.length);
+          days.forEach((d, i) => {
+            if (d < from || d > to) return;
+            const row = ensure(d);
+            row.allocatedMinor += shares[i];
+            row.items.push({ expenseId: e.id, label, kind: 'allocated', amountMinor: shares[i] });
+          });
+        }
+      }
+      return { from, to, byDay };
     }
 
     /** Prepaid spread remainder as of date (v2 §8).
@@ -226,6 +309,12 @@
           description: data.description || '',
           recurringId: data.recurringId || null,
           allocation,
+          // v4 R5.2: optional day-view allocation over the expense's month.
+          dailyAllocation: data.allocateDaily ? {
+            enabled: true,
+            periodStart: String(data.date || BeeStore.dates.today()).slice(0, 7) + '-01',
+            periodEnd: BeeStore.dates.monthRange(String(data.date || BeeStore.dates.today()).slice(0, 7)).to,
+          } : null,
           voided: false,
           voidReason: null,
           time: data.time || BeeStore.dates.nowTime(),
@@ -619,10 +708,24 @@
         if (startMonth && endMonth && endMonth < startMonth) {
           throw BeeStore.errors.err('VALIDATION', 'شهر النهاية قبل شهر البداية');
         }
+        // v4 R5.1: frequency, amount basis and day-view allocation.
+        const frequency = ['monthly', 'weekly', 'yearly'].indexOf(data.frequency) >= 0 ? data.frequency : 'monthly';
+        const basis = data.basis === 'per_day_amount' ? 'per_day_amount' : 'period_amount';
+        if (basis === 'per_day_amount' && frequency !== 'monthly') {
+          throw BeeStore.errors.err('VALIDATION', 'المبلغ اليومي متاح للمصاريف الشهرية فقط');
+        }
+        const weekday = Math.min(6, Math.max(0, Math.floor(Number(data.weekday) || 0)));
+        const monthOfYear = Math.min(12, Math.max(1, Math.floor(Number(data.monthOfYear) || 1)));
+        const categories = await tx.list('expenseCategories');
+        const catName = ((categories.find(c => c.id === data.categoryId) || {}).name || data.description || '');
+        const allocateDaily = data.allocateDaily !== undefined
+          ? !!data.allocateDaily
+          : DAILY_ALLOCATION_DEFAULT.some(k => String(catName).indexOf(k) >= 0);
         const rec = {
           id: BeeStore.ids.randomId('rec'),
           categoryId: data.categoryId || null,
           amountMinor,
+          frequency, basis, weekday, monthOfYear, allocateDaily,
           dayOfMonth,
           description: data.description || '',
           method: data.method || 'cash',
@@ -689,55 +792,87 @@
         const existing = await tx.list('expenses',
           e => !e.voided && e.recurringId && (e.month === ym || String(e.date).startsWith(ym)));
         const existingIds = new Set(existing.map(e => e.recurringId));
+        const existingKeys = new Set(existing.map(e => e.recurringId + '|' + (e.recurringPeriod || e.month || String(e.date).slice(0, 7))));
         const settings = await tx.get('meta', 'settings') || {};
         const categories = await tx.list('expenseCategories');
         const catMap = {};
         for (const c of categories) catMap[c.id] = c.name;
         const dim = BeeStore.dates.daysInMonth(ym);
         for (const r of recurring) {
-          if (existingIds.has(r.id)) continue;
           if (!this._recurringApplies(r, ym)) continue;
-          const day = r.dayOfMonth === 'last' ? dim : Math.min(Number(r.dayOfMonth) || 1, dim);
-          const date = ym + '-' + String(day).padStart(2, '0');
-          const method = r.method || 'cash';
-          const accountId = r.accountId || BeeStore.settings.resolvePaymentAccount(settings, method);
-          const methodKind = BeeStore.settings.methodKind(settings, method);
-          await BeeStore.periods.assertOpen(tx, date);
-          await BeeStore.periods.assertCashDayOpen(tx, date, accountId);
-          const expense = {
-            id: BeeStore.ids.randomId('exp'),
-            date,
-            month: ym,
-            categoryId: r.categoryId,
-            categoryName: (r.categoryId ? catMap[r.categoryId] : '') || r.description || 'دوري',
-            amountMinor: r.amountMinor,
-            method,
-            methodKind,
-            accountId,
-            payee: '',
-            payeeSupplierId: null,
-            dueDate: null,
-            paymentStatus: 'paid',
-            initialPaidMinor: r.amountMinor,
-            paidMinor: r.amountMinor,
-            description: r.description || '',
-            recurringId: r.id,
-            allocation: { mode: 'single' },
-            voided: false,
-            voidReason: null,
-            time: BeeStore.dates.nowTime(),
-            createdAt: BeeStore.dates.now(),
-            updatedAt: BeeStore.dates.now(),
-          };
-          tx.put('expenses', expense);
-          if (BeeStore.posting) {
-            const entries = await BeeStore.posting.expense(tx, expense);
-            if (entries.length > 0) {
-              BeeStore.posting.linkAll([expense], entries);
-              tx.put('expenses', expense);
+          const frequency = r.frequency || 'monthly';
+          if (frequency === 'yearly' && Number(r.monthOfYear || 1) !== Number(ym.slice(5, 7))) continue;
+          // One record per period: weekly templates get one per weekday
+          // occurrence in the month, others one per month.
+          let periods;
+          if (frequency === 'weekly') {
+            periods = [];
+            for (let d = 1; d <= dim; d++) {
+              const date = ym + '-' + String(d).padStart(2, '0');
+              if (new Date(date + 'T12:00:00').getDay() === Number(r.weekday || 0)) {
+                const periodEnd = BeeStore.dates.addDays(date, 6);
+                periods.push({ date, key: date, periodStart: date, periodEnd });
+              }
             }
+          } else {
+            const day = r.dayOfMonth === 'last' ? dim : Math.min(Number(r.dayOfMonth) || 1, dim);
+            periods = [{ date: ym + '-' + String(day).padStart(2, '0'), key: ym,
+              periodStart: ym + '-01', periodEnd: ym + '-' + String(dim).padStart(2, '0') }];
           }
-          created.push(expense);
+          for (const period of periods) {
+            const key = r.id + '|' + period.key;
+            if (frequency === 'weekly' ? existingKeys.has(key) : existingIds.has(r.id)) continue;
+            const date = period.date;
+            // v4 R5.1 per-day basis: daily amount × days in this month.
+            const perDay = (r.basis === 'per_day_amount');
+            const amountMinor = perDay ? Math.round(Number(r.amountMinor) || 0) * dim : r.amountMinor;
+            const method = r.method || 'cash';
+            const accountId = r.accountId || BeeStore.settings.resolvePaymentAccount(settings, method);
+            const methodKind = BeeStore.settings.methodKind(settings, method);
+            await BeeStore.periods.assertOpen(tx, date);
+            await BeeStore.periods.assertCashDayOpen(tx, date, accountId);
+            const expense = {
+              id: BeeStore.ids.randomId('exp'),
+              date,
+              month: ym,
+              categoryId: r.categoryId,
+              categoryName: (r.categoryId ? catMap[r.categoryId] : '') || r.description || 'دوري',
+              amountMinor,
+              method,
+              methodKind,
+              accountId,
+              payee: '',
+              payeeSupplierId: null,
+              dueDate: null,
+              paymentStatus: 'paid',
+              initialPaidMinor: amountMinor,
+              paidMinor: amountMinor,
+              description: (r.description || '') + (perDay
+                ? ' (' + BeeStore.money.toMajor(r.amountMinor) + ' يومياً × ' + dim + ' يوم — قد يختلف عن الإيجار الفعلي)' : ''),
+              recurringId: r.id,
+              recurringPeriod: period.key,
+              allocation: { mode: 'single' },
+              dailyAllocation: {
+                enabled: r.allocateDaily === true,
+                periodStart: period.periodStart,
+                periodEnd: period.periodEnd,
+              },
+              voided: false,
+              voidReason: null,
+              time: BeeStore.dates.nowTime(),
+              createdAt: BeeStore.dates.now(),
+              updatedAt: BeeStore.dates.now(),
+            };
+            tx.put('expenses', expense);
+            if (BeeStore.posting) {
+              const entries = await BeeStore.posting.expense(tx, expense);
+              if (entries.length > 0) {
+                BeeStore.posting.linkAll([expense], entries);
+                tx.put('expenses', expense);
+              }
+            }
+            created.push(expense);
+          }
           r.lastGeneratedMonth = (!r.lastGeneratedMonth || ym > r.lastGeneratedMonth) ? ym : r.lastGeneratedMonth;
           r.updatedAt = BeeStore.dates.now();
           tx.put('recurringExpenses', r);

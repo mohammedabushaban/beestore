@@ -35,6 +35,48 @@
     }
 
     /**
+     * v4 R11.2: margin check for purchase lines before posting. For each line
+     * the landed unit cost is compared with the selling price (the new price
+     * if one is entered); a line is flagged when the cost reaches the price
+     * or the margin falls below `settings.minMarginPercent` (default 20).
+     * @param {object} data {lines[{variantId,qty,unitCostMinor,lineDiscountMinor?,newPriceMinor?}], discountMinor?, extraCostsMinor?}
+     * @returns {Promise<object[]>} per line {index, variantId, landedUnitCostMinor, priceMinor, marginPercent, warning}
+     */
+    async marginCheck(data) {
+      data = data || {};
+      const settings = (await this.repo.get('meta', 'settings')) || {};
+      const minMargin = settings.minMarginPercent != null ? Number(settings.minMarginPercent) : 20;
+      const lines = data.lines || [];
+      const gross = lines.map(l => Math.max(0, BeeStore.money.mul(BeeStore.money.roundMinor(l.unitCostMinor),
+        Number(l.qty) || 0) - BeeStore.money.roundMinor(l.lineDiscountMinor || 0)));
+      const disc = BeeStore.money.allocate(BeeStore.money.roundMinor(data.discountMinor || 0), gross);
+      const net = gross.map((v, i) => v - disc[i]);
+      const extra = BeeStore.money.allocate(BeeStore.money.roundMinor(data.extraCostsMinor || 0), net);
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        const variant = await this.repo.get('variants', lines[i].variantId);
+        if (!variant) continue;
+        const qty = Number(lines[i].qty) || 0;
+        const landed = qty > 0 ? Math.round((net[i] + extra[i]) / qty) : 0;
+        const price = lines[i].newPriceMinor != null && lines[i].newPriceMinor !== ''
+          ? BeeStore.money.roundMinor(lines[i].newPriceMinor) : Number(variant.priceMinor) || 0;
+        const margin = price > 0 ? Math.round((price - landed) * 1000 / price) / 10 : -100;
+        let warning = null;
+        if (landed >= price) warning = 'cost_above_price';
+        else if (margin < minMargin) warning = 'low_margin';
+        // Suggested price keeps the minimum margin over the landed cost.
+        const suggested = minMargin < 100 ? Math.ceil(landed / (1 - minMargin / 100) / 100) * 100 : landed;
+        out.push({
+          index: i, variantId: variant.id, landedUnitCostMinor: landed,
+          oldPriceMinor: Number(variant.priceMinor) || 0, priceMinor: price,
+          marginPercent: margin, minMarginPercent: minMargin, warning,
+          suggestedPriceMinor: suggested,
+        });
+      }
+      return out;
+    }
+
+    /**
      * Post a purchase: blends avg cost, adds stock, tracks supplier payable.
      * @param {object} data {date?, lines[{variantId,qty,unitCostMinor}], payments?, supplierId?}
      * @returns {Promise<object>} the created purchase
@@ -70,6 +112,15 @@
             throw BeeStore.errors.err('VALIDATION', 'تكلفة الصنف لا يمكن أن تكون سالبة');
           }
           const product = await tx.get('products', variant.productId);
+          const lineDiscountMinor = BeeStore.money.roundMinor(line.lineDiscountMinor || 0);
+          if (lineDiscountMinor < 0 || lineDiscountMinor > BeeStore.money.mul(unitCostMinor, qty)) {
+            throw BeeStore.errors.err('VALIDATION', 'خصم البند لا يمكن أن يتجاوز قيمته');
+          }
+          const newPriceMinor = line.newPriceMinor === undefined || line.newPriceMinor === null ||
+            line.newPriceMinor === '' ? null : BeeStore.money.roundMinor(line.newPriceMinor);
+          if (newPriceMinor !== null && newPriceMinor < 0) {
+            throw BeeStore.errors.err('VALIDATION', 'سعر البيع الجديد لا يمكن أن يكون سالباً');
+          }
           lines.push({
             variantId: variant.id,
             // v4 R10: name snapshot so statements read the item as bought.
@@ -79,26 +130,43 @@
             itemCode: variant.itemCode || '',
             qty,
             unitCostMinor,
+            lineDiscountMinor,
+            newPriceMinor,
             returnedQty: 0,
           });
         }
 
-        const subtotalMinor = BeeStore.money.sum(lines.map(l => BeeStore.money.mul(l.unitCostMinor, l.qty)));
+        // Line values after their own discounts.
+        const grossValues = lines.map(l => BeeStore.money.mul(l.unitCostMinor, l.qty) - l.lineDiscountMinor);
+        const subtotalMinor = BeeStore.money.sum(grossValues);
         const discountMinor = BeeStore.money.roundMinor(data.discountMinor || 0);
         if (discountMinor < 0 || discountMinor > subtotalMinor) {
           throw BeeStore.errors.err('VALIDATION', 'خصم فاتورة الشراء غير صالح');
         }
-        const totalMinor = subtotalMinor - discountMinor;
-        // v5 §3.1: invoice discount is allocated to lines by largest
-        // remainder so the parts sum exactly to the discount, and inventory
-        // is carried at the net line value (§4 row 5).
-        const grossValues = lines.map(l => BeeStore.money.mul(l.unitCostMinor, l.qty));
+        // v4 R11.2: landed costs (shipping, customs, loading) are part of
+        // inventory cost, never a period expense. They are owed with the
+        // invoice and allocated to lines in proportion to line value.
+        const extraCostsMinor = BeeStore.money.roundMinor(data.extraCostsMinor || 0);
+        if (extraCostsMinor < 0) {
+          throw BeeStore.errors.err('VALIDATION', 'التكاليف الإضافية لا يمكن أن تكون سالبة');
+        }
+        const totalMinor = subtotalMinor - discountMinor + extraCostsMinor;
+        // v5 §3.1: invoice discount and landed costs are allocated to lines
+        // by largest remainder so the parts sum exactly, and inventory is
+        // carried at the landed line value (§4 row 5).
         const discountParts = BeeStore.money.allocate(discountMinor, grossValues);
+        const netValues = grossValues.map((v, i) => v - discountParts[i]);
+        const extraParts = extraCostsMinor > 0
+          ? BeeStore.money.allocate(extraCostsMinor, netValues) : netValues.map(() => 0);
         let allocatedValueMinor = 0;
         for (let i = 0; i < lines.length; i++) {
-          const lineValue = grossValues[i] - discountParts[i];
+          const lineValue = netValues[i] + extraParts[i];
           lines[i].grossMinor = grossValues[i];
           lines[i].discountMinor = discountParts[i];
+          // What the supplier charged for the goods (returns refund this);
+          // the landed share stays a cost of the units kept.
+          lines[i].supplierValueMinor = netValues[i];
+          lines[i].landedCostMinor = extraParts[i];
           lines[i].inventoryValueMinor = lineValue;
           lines[i].netUnitCostMinor = lines[i].qty > 0
             ? Math.round(lineValue / lines[i].qty)
@@ -141,6 +209,8 @@
           lines,
           subtotalMinor,
           discountMinor,
+          extraCostsMinor,
+          extraCostsNote: String(data.extraCostsNote || '').trim(),
           totalMinor,
           payments,
           paidMinor,
@@ -161,6 +231,19 @@
           const variant = await tx.get('variants', line.variantId);
           // v5 §3.2: receive the exact net value, average cost is derived.
           const change = BeeStore.stock.receive(variant, line.qty, line.inventoryValueMinor);
+          // v4 R11.2: a purchase never changes the selling price by itself;
+          // only an explicit new price on the line does (audited below).
+          if (line.newPriceMinor !== null && line.newPriceMinor !== undefined &&
+            line.newPriceMinor !== variant.priceMinor) {
+            line.priceBeforeMinor = variant.priceMinor;
+            variant.priceMinor = line.newPriceMinor;
+            variant.updatedAt = BeeStore.dates.now();
+            if (BeeStore.audit && BeeStore.audit.build) {
+              tx.put('auditLog', BeeStore.audit.build('price_change', 'variant', variant.id,
+                'تعديل سعر البيع من فاتورة شراء ' + purchase.number + ': ' + line.priceBeforeMinor +
+                ' → ' + line.newPriceMinor));
+            }
+          }
           tx.put('variants', variant);
           const movement = {
             id: BeeStore.ids.randomId('stm'),

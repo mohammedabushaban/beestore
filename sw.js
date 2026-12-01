@@ -14,7 +14,7 @@
 
 const CACHE_PREFIX = 'beestore-v3-lite-';
 // >>> BEGIN GENERATED PRECACHE (run: node scripts/build-sw-list.js)
-const CACHE_VERSION = 'beestore-v3-lite-be4c0e98cdf3';
+const CACHE_VERSION = 'beestore-v3-lite-a38722657743';
 const PRECACHE = [
   './bee.jpg',
   './css/app.css',
@@ -85,6 +85,7 @@ const PRECACHE = [
   './js/services/posDrafts.js',
   './js/services/posting.js',
   './js/services/products.js',
+  './js/services/purchaseDrafts.js',
   './js/services/purchaseReturns.js',
   './js/services/purchases.js',
   './js/services/pwa.js',

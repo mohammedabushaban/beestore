@@ -54,10 +54,14 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   `js/ui/statementView.js` (item toggle, print/PDF, CSV), purchase lines
   snapshot item names, `stock.itemCard` + `js/ui/itemCard.js` (owner only,
   from products page and price check).
-- Node suite: 46 test files / 318 tests pass
+- v4 M9 done (2026-12-01): multi-line purchase dialog with size-run matrix,
+  supplier quick-add/invoice no, line discount, landed `extraCostsMinor`
+  (into inventory; returns refund `supplierValueMinor`), optional new price,
+  `purchases.marginCheck` → «تحديث سعر البيع؟», `purchaseDrafts` (localStorage).
+- Node suite: 47 test files / 323 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
-  `ui-purchases.html` 4/4, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
+  `ui-purchases.html` 6/6, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
   verifier `tests/verify-offline.py` (needs `chromedriver --port=9515` and
   `/tmp/opencode/` for its screenshot). `ui-settlements`/`ui-unpaid-expenses`
   need a clean origin IndexedDB (they time out on the lock screen otherwise).
@@ -65,7 +69,7 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   regenerate `sw.js`.
 
 ## Not yet done
-- **v4 milestones**: M6 date-time (rest, see above), M9 purchases, M10 recurring
+- **v4 milestones**: M6 date-time (rest, see above), M10 recurring
   expenses + daily allocation, M11 migration/regression sweep, M12 (replaced
   by v5 journal).
 

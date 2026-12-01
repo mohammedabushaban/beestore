@@ -413,6 +413,15 @@
       get: async (id) => ok(await BeeStore.purchases.get(id)),
       create: async (data) => ok(await BeeStore.purchases.create(data)),
       void: async (id) => ok(await BeeStore.purchases.void(id)),
+      marginCheck: async (data) => ok(await BeeStore.purchases.marginCheck(data)),
+    };
+
+    purchaseDrafts = {
+      list: async () => ok(BeeStore.purchaseDrafts.list()),
+      get: async (id) => ok(BeeStore.purchaseDrafts.get(id)),
+      save: async (draft) => ok(BeeStore.purchaseDrafts.save(draft)),
+      remove: async (id) => ok(BeeStore.purchaseDrafts.remove(id)),
+      post: async (id) => ok(await BeeStore.purchaseDrafts.post(id)),
     };
 
     purchaseReturns = {

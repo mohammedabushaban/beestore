@@ -4,7 +4,8 @@
 None. v5 §13 build order A1–A6 is complete; remaining work is the v4 milestones below.
 
 ## Current state (verified 2026-12-01)
-- App `3.6.0-lite`, `schemaVersion` 10, `dbVersion` 10, summary `VERSION` 10.
+- App `3.6.0-lite`, `schemaVersion` 10, `dbVersion` 10, summary `VERSION` 11
+  (payment-method clearing balances).
 - Purchase invoices now search **products** by name/item code/barcode (not a
   flat size/colour variant list), load the chosen product's variants, prefill
   cost from the variant, and offer inline Quick Add. A product created there is
@@ -48,7 +49,7 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   on dashboard (toggle), Day Report, closing wizard, days table, Month Review;
   invoices table with `sales.list` `customerDisplay`, payment chips, method
   filter, item/phone search, phone card layout.
-- Node suite: 44 test files / 308 tests pass
+- Node suite: 45 test files / 315 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
   `ui-purchases.html` 4/4, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7); offline

@@ -350,6 +350,10 @@
       ]),
       el('div', { class: 'dialog-body' }, [
         el('p', {}, 'التاريخ: ' + formatDocDate(sale)),
+        // v4 R8: a back-dated invoice keeps its real creation time visible.
+        sale.createdAt && BeeStore.dates.formatDate(sale.createdAt) !== sale.date
+          ? el('p', { class: 'form-hint' }, 'سُجّلت في: ' + BeeStore.dates.formatDateTime(sale.createdAt))
+          : null,
         customer ? el('p', {}, 'الزبون: ' + customer.name) : null,
         (sale.contactPhone || (customer && customer.phone)) ? el('p', {}, 'الجوال: ' + (sale.contactPhone || customer.phone)) : null,
         sale.payerName ? el('p', {}, 'المحوِّل: ' + sale.payerName) : null,

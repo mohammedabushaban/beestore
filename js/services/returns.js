@@ -32,7 +32,7 @@
         r.saleNumber = sale ? sale.number : '';
         r.customerName = sale ? (sale.customerName || '') : (r.customerName || '');
       }
-      returns.sort((a, b) => b.date.localeCompare(a.date));
+      returns.sort(BeeStore.dates.compareDocsDesc);
       return returns;
     }
 
@@ -375,6 +375,7 @@
               id: BeeStore.ids.randomId('stm'),
               variantId: line.variantId,
               date: ret.date,
+              time: ret.time,
               type: 'sale_return',
               qtyChange: line.qty,
               unitCostMinor: line.qty > 0
@@ -533,6 +534,7 @@
           id: BeeStore.ids.randomId('stm'),
           variantId: line.variantId,
           date: sale.date,
+          time: sale.time,
           type: 'sale',
           qtyChange: -line.qty,
           unitCostMinor: line.qty > 0

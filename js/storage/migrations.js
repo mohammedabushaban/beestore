@@ -725,6 +725,50 @@
         return data;
       },
     },
+    {
+      // v4 R8 (M6): every document has a time. Records saved before `time`
+      // existed get the local time of their createdAt — only when it was
+      // created on its own business date, so a back-dated record never gets
+      // an invented time. Stock movements take their source document's time.
+      from: 10,
+      to: 11,
+      migrate(data) {
+        if (!data.collections) data.collections = {};
+        const C = data.collections;
+        const pad = (n) => String(n).padStart(2, '0');
+        const localParts = (iso) => {
+          const d = new Date(iso);
+          if (!iso || isNaN(d.getTime())) return null;
+          return {
+            date: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+            time: pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()),
+          };
+        };
+        const fill = (doc) => {
+          if (!doc || doc.time) return;
+          const local = localParts(doc.createdAt);
+          if (local && local.date === doc.date) doc.time = local.time;
+        };
+        const DATED = ['sales', 'salesReturns', 'purchases', 'purchaseReturns', 'expenses',
+          'expensePayments', 'customerPayments', 'supplierPayments', 'employeeAdvances',
+          'payrollLiabilityPayments', 'fixedAssetPayments', 'ownerTransactions', 'transfers',
+          'cashAdjustments', 'cardSettlements', 'dailyClosings'];
+        const byId = new Map();
+        for (const name of DATED) {
+          for (const doc of (C[name] || [])) {
+            fill(doc);
+            if (doc && doc.id) byId.set(doc.id, doc);
+          }
+        }
+        for (const m of (C.stockMovements || [])) {
+          if (!m || m.time) continue;
+          const source = m.refId ? byId.get(m.refId) : null;
+          if (source && source.time && source.date === m.date) m.time = source.time;
+          else fill(m);
+        }
+        return data;
+      },
+    },
   ];
 
   async function migrate(data, currentVersion) {

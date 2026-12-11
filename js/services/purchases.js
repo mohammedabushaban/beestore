@@ -21,7 +21,7 @@
       if (filters && filters.supplierId) {
         purchases = purchases.filter(p => p.supplierId === filters.supplierId);
       }
-      purchases.sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+      purchases.sort(BeeStore.dates.compareDocsDesc);
       return purchases;
     }
 
@@ -249,6 +249,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: line.variantId,
             date: purchase.date,
+            time: purchase.time,
             type: 'purchase',
             qtyChange: line.qty,
             unitCostMinor: line.qty > 0
@@ -339,6 +340,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: line.variantId,
             date: p.date,
+            time: p.time,
             type: 'void_purchase',
             qtyChange: -line.qty,
             unitCostMinor: line.qty > 0 ? Math.round(removedValue / line.qty) : 0,

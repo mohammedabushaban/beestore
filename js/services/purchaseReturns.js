@@ -26,7 +26,7 @@
       const rows = (from || to)
         ? await this.repo.listRange('purchaseReturns', from, to)
         : await this.repo.list('purchaseReturns');
-      rows.sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+      rows.sort(BeeStore.dates.compareDocsDesc);
       return rows;
     }
 
@@ -158,6 +158,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: line.variantId,
             date: ret.date,
+            time: ret.time,
             type: 'purchase_return',
             qtyChange: -line.qty,
             unitCostMinor: line.qty > 0

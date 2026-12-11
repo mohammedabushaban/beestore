@@ -164,6 +164,39 @@
     return { overlay, dialog, close };
   }
 
-  BeeStore.dialogs = { openDialog, formField, input, select, textarea, checkbox, radioGroup, fileInput, numberInput, dateInput, hiddenInput, voidDialog };
+  /**
+   * v4 R8: when a document is back-dated, the owner may also set its time.
+   * The «الوقت» field appears only while the date is before today; the
+   * original createdAt is always kept. Time never changes the business day.
+   * @param {HTMLInputElement} dateEl the form's date input
+   * @returns {{field: HTMLElement, value: function(): (string|undefined)}}
+   */
+  function backdateTime(dateEl) {
+    const timeEl = input('time', '', { step: 60, 'aria-label': 'وقت المستند' });
+    const field = formField('الوقت', timeEl, false,
+      'عند التسجيل بتاريخ سابق يمكنك تحديد الوقت. وقت الإنشاء الأصلي يبقى محفوظاً في التفاصيل.');
+    const allowed = () => !(BeeStore.auth && BeeStore.auth.isCashier && BeeStore.auth.isCashier());
+    const sync = () => {
+      const back = allowed() && dateEl && dateEl.value && dateEl.value < BeeStore.dates.today();
+      field.style.display = back ? '' : 'none';
+      if (back && !timeEl.value) timeEl.value = BeeStore.dates.nowTime().slice(0, 5);
+    };
+    if (dateEl) {
+      dateEl.addEventListener('change', sync);
+      dateEl.addEventListener('input', sync);
+    }
+    sync();
+    return {
+      field,
+      value() {
+        if (field.style.display === 'none') return undefined;
+        const v = String(timeEl.value || '');
+        if (!/^\d{2}:\d{2}(:\d{2})?$/.test(v)) return undefined;
+        return v.length === 5 ? v + ':00' : v;
+      },
+    };
+  }
+
+  BeeStore.dialogs = { backdateTime, openDialog, formField, input, select, textarea, checkbox, radioGroup, fileInput, numberInput, dateInput, hiddenInput, voidDialog };
   if (typeof module !== 'undefined') module.exports = BeeStore.dialogs;
 })(typeof window !== 'undefined' ? window : globalThis);

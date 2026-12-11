@@ -225,7 +225,7 @@
         expenses = expenses.filter(e => e.categoryId === filters.categoryId);
       }
       if (!filters || !filters.includeVoided) expenses = expenses.filter(e => !e.voided);
-      expenses.sort((a, b) => b.date.localeCompare(a.date));
+      expenses.sort(BeeStore.dates.compareDocsDesc);
       return expenses;
     }
 

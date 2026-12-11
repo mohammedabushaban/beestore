@@ -227,6 +227,8 @@
     const { overlay } = BeeStore.dialogs.openDialog('مرتجع مشتريات', [
       formField('فاتورة المشتريات', purSelect, true),
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       el('div', { class: 'form-group' }, [el('label', { class: 'form-label' }, 'الأصناف'), linesDiv]),
       formField('الطريقة', modeSelect),
       accField,
@@ -244,6 +246,7 @@
           const res = await BeeStore.api.purchaseReturns.create({
             purchaseId: purSelect.value,
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
             lines,
             mode: modeSelect.value,
             accountId: modeSelect.value === 'cash_refund' ? (accSelect.value || null) : null,
@@ -340,7 +343,7 @@
       autocomplete: 'off',
       'aria-label': 'البحث عن منتج للشراء',
     });
-    const productStatus = el('p', { class: 'form-hint' }, 'لم يتم اختيار منتج بعد');
+    const productStatus = el('p', { class: 'form-hint', id: 'purchase-product-status' }, 'لم يتم اختيار منتج بعد');
     const productResults = el('div', { class: 'search-results', id: 'purchase-product-results' });
     const newProductBtn = el('button', {
       class: 'btn btn-sm btn-secondary',
@@ -651,6 +654,7 @@
       const supplierName = supplierSelect.selectedIndex > 0 ? supplierSelect.options[supplierSelect.selectedIndex].text : '';
       return {
         date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
         supplierId: supplierSelect.value || null,
         supplierName,
         supplierInvoiceNo: supplierInvoiceInput.value.trim(),
@@ -744,6 +748,8 @@
 
     const { overlay } = BeeStore.dialogs.openDialog(draft ? 'فاتورة مشتريات (مسودة)' : 'فاتورة مشتريات', [
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       el('div', { class: 'form-group' }, [
         el('label', { class: 'form-label' }, 'المورد *'),
         el('div', { class: 'field-with-action' }, [supplierSelect, newSupplierBtn]),

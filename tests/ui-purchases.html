@@ -163,7 +163,7 @@
 
       const today = BeeStore.dates.today();
       assert((await api.settings.save({
-        systemStartDate: today,
+        systemStartDate: BeeStore.dates.addDays(today, -10),
         blockFutureDates: true,
       })).ok, 'settings');
       await BeeStore.chart.ensureSeeded();
@@ -208,7 +208,7 @@
           result.click();
 
           await waitFor(() => {
-            const status = dialog.querySelector('.form-hint');
+            const status = dialog.querySelector('#purchase-product-status');
             return status && status.textContent.indexOf('شاي أخضر') >= 0;
           }, 'تحديد المنتج');
           const variant = field(dialog, 'الصنف / الوحدة');
@@ -248,7 +248,7 @@
           await waitFor(() => !overlayByTitle('منتج جديد من فاتورة المشتريات'),
             'إغلاق حوار الإضافة السريعة');
           await waitFor(() => {
-            const status = dialog.querySelector('.form-hint');
+            const status = dialog.querySelector('#purchase-product-status');
             return status && status.textContent.indexOf('عسل طبيعي') >= 0;
           }, 'تحديد المنتج الجديد');
           const variant = field(dialog, 'الصنف / الوحدة');
@@ -281,7 +281,7 @@
           }, 'نتيجة البحث بالباركود');
           result.click();
           await waitFor(() => {
-            const status = dialog.querySelector('.form-hint');
+            const status = dialog.querySelector('#purchase-product-status');
             return status && status.textContent.indexOf('شاي أخضر') >= 0;
           }, 'تحديد المنتج بالباركود');
           dialog.querySelector('.btn-close').click();
@@ -353,6 +353,29 @@
           buttonByText(row, 'ترحيل').click();
           await waitFor(async () => (await api.variants.get(item.variant.id)).data.quantity === before + 6, 'الترحيل أضاف المخزون');
           await waitFor(() => !document.querySelector('#purchase-drafts tr[data-draft]'), 'حُذفت المسودة بعد الترحيل');
+        });
+
+        // v4 R8 (M6): back-dating shows a time field and saves that time.
+        await test('M6: a back-dated purchase can set its time; today shows no time field', async () => {
+          const dialog = await openPurchaseDialog();
+          const timeGroup = () => Array.from(dialog.querySelectorAll('.form-group'))
+            .find(g => (g.querySelector('.form-label') || {}).textContent === 'الوقت');
+          assert(timeGroup() && timeGroup().style.display === 'none', 'لا يظهر الوقت لتاريخ اليوم');
+          const date = field(dialog, 'التاريخ');
+          date.value = window.BeeStore.dates.addDays(today, -1);
+          date.dispatchEvent(new Event('change'));
+          assert(timeGroup().style.display !== 'none', 'يظهر الوقت عند التاريخ السابق');
+          timeGroup().querySelector('input').value = '07:45';
+          const search = field(dialog, 'المنتج');
+          search.value = 'شاي';
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+          (await waitFor(() => Array.from(document.querySelectorAll('#purchase-product-results button'))
+            .find(b => (b.textContent || '').indexOf('شاي أخضر') >= 0), 'نتيجة الشاي')).click();
+          await waitFor(() => !field(dialog, 'الصنف / الوحدة').disabled, 'أصناف الشاي');
+          chooseSupplier(dialog, supplier.id);
+          await savePurchase(dialog);
+          const p = (await api.purchases.list()).data.find(x => x.date === window.BeeStore.dates.addDays(today, -1));
+          assert(p && p.time === '07:45:00', 'وقت الفاتورة المؤرخة سابقاً: ' + (p && p.time));
         });
 
         await test('No JavaScript errors occurred during the purchase picker flows', async () => {

@@ -562,7 +562,7 @@ test('migration 9→10 preserves old overpayments and backfills item/variant/ret
   };
 
   const migrated = await BeeStore.migrations.migrate(data, 10);
-  assert.strictEqual(migrated.schemaVersion, 10);
+  assert.strictEqual(migrated.schemaVersion, BeeStore.schemaVersion);
 
   const products = Object.fromEntries(migrated.collections.products.map(p => [p.id, p]));
   // The explicit 5000 advances the sequence first, so auto codes start at

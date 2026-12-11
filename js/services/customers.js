@@ -453,7 +453,7 @@
       }
       const rec = await this.receivePayment({
         customerId: data.customerId, saleId: data.saleId || null,
-        date: data.date, amountMinor: amount, method: 'write_off',
+        date: data.date, time: data.time, amountMinor: amount, method: 'write_off',
         reason: String(data.reason).trim(), note: String(data.reason).trim(),
       });
       if (BeeStore.audit && BeeStore.audit.record) {

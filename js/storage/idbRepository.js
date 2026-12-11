@@ -774,6 +774,11 @@
           const d = JSON.parse(JSON.stringify(doc));
           if (!d.id) d.id = BeeStore.ids.randomId(collection.slice(0, 3));
           if (!d.createdAt) d.createdAt = BeeStore.dates.now();
+          // v4 R8: a stock movement always has a time — its document's
+          // time when the service sets it, otherwise the recording time.
+          if (collection === 'stockMovements' && !d.time && BeeStore.dates.nowTime) {
+            d.time = BeeStore.dates.nowTime();
+          }
           d.updatedAt = BeeStore.dates.now();
           staged.puts.push({ collection, doc: d });
           return d;

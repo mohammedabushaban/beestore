@@ -4,7 +4,7 @@
 None. v5 §13 build order A1–A6 is complete; remaining work is the v4 milestones below.
 
 ## Current state (verified 2026-12-01)
-- App `3.6.0-lite`, `schemaVersion` 10, `dbVersion` 10, summary `VERSION` 11
+- App `3.6.0-lite`, `schemaVersion` 11, `dbVersion` 10, summary `VERSION` 11
   (payment-method clearing balances).
 - Purchase invoices now search **products** by name/item code/barcode (not a
   flat size/colour variant list), load the chosen product's variants, prefill
@@ -16,16 +16,16 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   settlements + fees, unpaid expenses + payments (2020), payroll components +
   liability payments (2110/2120/2200), fixed assets (off by default) +
   capitalization warning, tax UI removed.
-- Migrations up to 9→10 (8→9 = A4.3 collections; 9→10 = v4 M1/M2/M3/M7 item
-  codes, search keys, list-price snapshots, overpayment modes, unlinked returns).
+- Migrations up to 10→11 (8→9 = A4.3 collections; 9→10 = v4 M1/M2/M3/M7 item
+  codes, search keys, list-price snapshots, overpayment modes, unlinked returns;
+  10→11 = v4 M6 time backfill from createdAt on the same business day).
 - v5 A5 done (2026-11-04): journal tabs on Reports (trial balance, general
   ledger, journal), "القيد" button via `js/ui/journalView.js`, accountant
   package sheets 19–25, `docs/ACCOUNTANT_REVIEW.md`, `docs/PARALLEL_RUN.md`.
   Not done in A5: direct cash-flow-by-source report from the journal (§10).
-- v4 milestones done: M1, M2, M3, M7; M6 (R8 date+time) partly: `time` on new
-  documents, date+time display everywhere via `formatDocDate`, `timeFormat`
-  setting. Missing: backfill migration, editing time when back-dating, time on
-  stock movements, sort by time.
+- v4 milestones done: M1–M10 (M6 finished 2026-12-01: time backfill
+  migration, `dialogs.backdateTime` for back-dated documents, time on stock
+  movements, `dates.compareDocs` sorting).
 - Invoices page shows overpayment (badge + view details).
 - Audit fixes (2026-11-17): change is taken from cash payments only;
   tax-inclusive totals no longer add tax twice (`sale.taxIncluded`); returns
@@ -62,10 +62,10 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   `allocateDaily`, `expenses.dayShares` + `dayAllocation`, `reports.dayProfit`
   («ربح اليوم (تقدير إداري)» on Day Report, dashboard, days table); setting
   `dayViewAllocation.salaries` ('daily' | 'none'). Cash and month P&L unchanged.
-- Node suite: 48 test files / 327 tests pass
+- Node suite: 49 test files / 329 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
-  `ui-purchases.html` 6/6, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
+  `ui-purchases.html` 7/7, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
   verifier `tests/verify-offline.py` (needs `chromedriver --port=9515` and
   `/tmp/opencode/` for its screenshot). `ui-settlements`/`ui-unpaid-expenses`
   need a clean origin IndexedDB (they time out on the lock screen otherwise).
@@ -73,8 +73,7 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   regenerate `sw.js`.
 
 ## Not yet done
-- **v4 milestones**: M6 date-time (rest, see above), M11 migration/regression sweep, M12 (replaced
-  by v5 journal).
+- **v4 milestones**: M11 migration/regression sweep, M12 (replaced by v5 journal).
 
 ## Notes
 - `implementation-summary.md` is a stale A4.3 snapshot; trust this file and

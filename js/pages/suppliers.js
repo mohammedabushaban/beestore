@@ -93,6 +93,8 @@
 
     const { overlay } = BeeStore.dialogs.openDialog('دفع للمورد - ' + supplierName, [
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       dateNotice,
       formField('المبلغ', amountInput, true),
       formField('طريقة الدفع', methodSelect),
@@ -107,6 +109,7 @@
             supplierId, amountMinor: amount, method: methodSelect.value,
             payerName: payerNameInput.value, payerPhone: payerPhoneInput.value,
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
           });
           if (res.ok) { toast('تم الدفع'); overlay.remove(); render(document.getElementById('page-content')); }
           else toast(res.error.message, 'error');

@@ -149,6 +149,8 @@
         'إن دفع الزبون لاحقاً سجّل الدفعة كإيراد آخر بعد استشارة المحاسب.'),
       formField('المبلغ (المتبقي ' + formatMoney(sale.dueMinor) + ')', amountInput, true),
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       formField('السبب', reasonInput, true),
       el('button', {
         class: 'btn btn-danger',
@@ -158,7 +160,8 @@
           if (!reasonInput.value.trim()) { toast('سبب الإعدام مطلوب', 'error'); return; }
           const res = await BeeStore.api.customers.writeOff({
             customerId, saleId: sale.id, amountMinor: amount,
-            date: dateInput.value || BeeStore.dates.today(), reason: reasonInput.value.trim(),
+            date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined, reason: reasonInput.value.trim(),
           });
           if (!res.ok) { toast(res.error.message, 'error'); return; }
           toast('تم إعدام ' + formatMoney(amount));
@@ -182,6 +185,8 @@
 
     const { overlay } = BeeStore.dialogs.openDialog('استلام دفعة - ' + customerName, [
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       dateNotice,
       formField('المبلغ', amountInput, true),
       formField('طريقة الدفع', methodSelect),
@@ -196,6 +201,7 @@
             customerId, amountMinor: amount, method: methodSelect.value,
             payerName: payerNameInput.value, payerPhone: payerPhoneInput.value,
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
           });
           if (res.ok) { toast('تم استلام الدفعة'); overlay.remove(); render(document.getElementById('page-content')); }
           else toast(res.error.message, 'error');

@@ -169,6 +169,7 @@
       const product = await this.repo.get('products', variant.productId);
       const movements = await this.repo.query('stockMovements', 'variantId', variantId);
       movements.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) ||
+        String(a.time || '').localeCompare(String(b.time || '')) ||
         String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
       const LABELS = {
         opening: 'رصيد افتتاحي', purchase: 'شراء', sale: 'بيع', sale_return: 'مرتجع بيع',
@@ -212,7 +213,7 @@
         if (options.from && m.date < options.from) { openingQty = qty; openingValue = value; continue; }
         const doc = await docOf(m);
         rows.push({
-          id: m.id, date: m.date, time: (doc && doc.time) || localTime(m.createdAt),
+          id: m.id, date: m.date, time: m.time || (doc && doc.time) || localTime(m.createdAt),
           type: m.type, typeLabel: LABELS[m.type] || m.type || '',
           document: doc, note: m.note || m.reason || '',
           qtyIn: change > 0 ? change : 0, qtyOut: change < 0 ? -change : 0,

@@ -203,6 +203,8 @@
     });
     const { overlay } = BeeStore.dialogs.openDialog('دفع مصروف مستحق', [
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       formField('المبلغ', amountInput, true),
       formField('طريقة الدفع', methodSelect),
       formField('ملاحظة', noteInput),
@@ -213,6 +215,7 @@
           if (amount <= 0) { toast('أدخل مبلغاً صحيحاً', 'error'); return; }
           const res = await BeeStore.api.expenses.pay(expenseId, {
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
             amountMinor: amount,
             method: methodSelect.value,
             note: noteInput.value.trim(),
@@ -337,6 +340,8 @@
 
     const { overlay } = BeeStore.dialogs.openDialog('مصروف جديد', [
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       dateNotice,
       formField('المبلغ', amountInput, true),
       formField('حالة الدفع', statusSelect),
@@ -367,6 +372,7 @@
           }
           const baseData = {
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
             amountMinor: amount,
             categoryId: catSelect.value || null,
             description: descInput.value.trim(),

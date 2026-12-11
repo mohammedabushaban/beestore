@@ -513,11 +513,14 @@
           sale.dueMinor -= amount;
           sale.paidMinor += amount;
           sale.creditAppliedMinor = (Number(sale.creditAppliedMinor) || 0) + amount;
+          // One record per application so a journal replay can rebuild it.
+          const applicationId = BeeStore.ids.randomId('ca');
+          sale.creditApplications = (sale.creditApplications || []).concat([{ id: applicationId, date, amountMinor: amount }]);
           this._applyInstallmentPayment(sale, amount);
           sale.status = sale.dueMinor <= 0 ? 'paid' : 'partial';
           sale.updatedAt = BeeStore.dates.now();
           if (BeeStore.posting) {
-            const entry = await BeeStore.posting.creditApplication(tx, sale, amount, date);
+            const entry = await BeeStore.posting.creditApplication(tx, sale, amount, date, applicationId);
             if (entry) BeeStore.posting.link(sale, entry);
           }
           tx.put('sales', sale);

@@ -702,7 +702,13 @@
      * @param {string} asOf YYYY-MM-DD
      * @returns {Promise<number>} outstanding clearing in minor units
      */
-    async _documentClearingOutstanding(asOf) {
+    async _documentClearingOutstanding(asOf, summary) {
+      // L2: a month-end date reads the materialized per-method buckets; any
+      // other date scans the documents (same components, same result).
+      if (summary && BeeStore.summary.clearingThrough &&
+        BeeStore.dates.endOfMonth(asOf) === asOf) {
+        return BeeStore.money.roundMinor(BeeStore.summary.clearingThrough(summary, asOf.slice(0, 7)));
+      }
       let clearing = 0;
       const sales = await this.repo.listRange('sales', '0000-01-01', asOf);
       for (const sale of sales) {
@@ -766,7 +772,7 @@
           cashBalance += bal;
         }
       }
-      const clearingOutstanding = await this._documentClearingOutstanding(asOf);
+      const clearingOutstanding = await this._documentClearingOutstanding(asOf, useSummary ? summary : null);
       if (clearingOutstanding) {
         cashByAccount.clearing = clearingOutstanding;
         cashBalance += clearingOutstanding;

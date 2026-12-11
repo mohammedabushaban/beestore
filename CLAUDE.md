@@ -3,7 +3,7 @@
 ## Active Task
 None. v5 §13 build order A1–A6 is complete; remaining work is the v4 milestones below.
 
-## Current state (verified 2026-12-01)
+## Current state (verified 2026-12-11)
 - App `3.6.0-lite`, `schemaVersion` 11, `dbVersion` 10, summary `VERSION` 11
   (payment-method clearing balances).
 - Purchase invoices now search **products** by name/item code/barcode (not a
@@ -23,7 +23,10 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   ledger, journal), "القيد" button via `js/ui/journalView.js`, accountant
   package sheets 19–25, `docs/ACCOUNTANT_REVIEW.md`, `docs/PARALLEL_RUN.md`.
   Not done in A5: direct cash-flow-by-source report from the journal (§10).
-- v4 milestones done: M1–M10 (M6 finished 2026-12-01: time backfill
+- v4 milestones done: M1–M11 (M11 2026-12-11: `tests/test-m11-migration.js`
+  ages a full shop to schema 5, migrates 5→11, replays and requires identical
+  books; replay rebuilds `creditApplications`; 9→10 is idempotent; browser
+  50k perf: month review 286 ms after `valueAsOf`/`clearingThrough` fixes). M6 finished 2026-12-01: time backfill
   migration, `dialogs.backdateTime` for back-dated documents, time on stock
   movements, `dates.compareDocs` sorting).
 - Invoices page shows overpayment (badge + view details).
@@ -62,18 +65,20 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   `allocateDaily`, `expenses.dayShares` + `dayAllocation`, `reports.dayProfit`
   («ربح اليوم (تقدير إداري)» on Day Report, dashboard, days table); setting
   `dayViewAllocation.salaries` ('daily' | 'none'). Cash and month P&L unchanged.
-- Node suite: 49 test files / 329 tests pass
+- Node suite: 50 test files / 330 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
   `ui-purchases.html` 7/7, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
   verifier `tests/verify-offline.py` (needs `chromedriver --port=9515` and
-  `/tmp/opencode/` for its screenshot). `ui-settlements`/`ui-unpaid-expenses`
-  need a clean origin IndexedDB (they time out on the lock screen otherwise).
+  `/tmp/opencode/` for its screenshot). `ui-days`, `ui-settlements`,
+  `ui-unpaid-expenses` and `idb-lazy` use an iframe/IndexedDB and must be
+  served over http (e.g. `python3 -m http.server --bind 127.0.0.1`) with a
+  clean origin IndexedDB.
 - After changing any shipped file run `node scripts/build-sw-list.js` to
   regenerate `sw.js`.
 
 ## Not yet done
-- **v4 milestones**: M11 migration/regression sweep, M12 (replaced by v5 journal).
+- Nothing from the v4 plan (M12 was replaced by the v5 journal).
 
 ## Notes
 - `implementation-summary.md` is a stale A4.3 snapshot; trust this file and

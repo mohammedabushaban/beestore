@@ -852,16 +852,17 @@
      * @param {string} date YYYY-MM-DD
      * @returns {Promise<object|null>} entry
      */
-    async creditApplication(tx, sale, amountMinor, date) {
+    async creditApplication(tx, sale, amountMinor, date, applicationId, options) {
       const amount = round(amountMinor);
       if (amount <= 0) return null;
       return this.postParts(tx, {
         date,
         sourceType: 'CREDIT_APPLICATION',
         sourceId: sale.id,
-        event: 'CREDIT_APPLICATION:' + BeeStore.ids.randomId('ca'),
+        event: 'CREDIT_APPLICATION:' + (applicationId || BeeStore.ids.randomId('ca')),
         description: 'تطبيق رصيد الزبون على الفاتورة ' + sale.number,
         allowClosedDay: true,
+        replay: !!(options && options.replay),
         parts: [
           { key: 'customer_credits', debit: amount, partyType: 'customer', partyId: sale.customerId },
           { key: 'ar', credit: amount, partyType: 'customer', partyId: sale.customerId },
@@ -1970,7 +1971,24 @@
             replay: true,
             skipIndexes: this._paymentEvents(active, EVENTS.SALE_PAYMENT),
           }));
-          const nowActive = await this._sourceActive(tx, SOURCE.SALE, doc.id);
+          // v4 M4: customer credit applied to this invoice (Dr 2030 / Cr 1100).
+          // Invoices from before per-application records carry only the
+          // total; it is replayed as one application on its last update.
+          const applied = await this._sourceActive(tx, 'CREDIT_APPLICATION', doc.id);
+          const applications = Array.isArray(doc.creditApplications) ? doc.creditApplications.slice() : [];
+          const recorded = applications.reduce((sum, a) => sum + round(a.amountMinor), 0);
+          if (round(doc.creditAppliedMinor) > recorded) {
+            const day = BeeStore.dates.formatDate(doc.updatedAt || '') || doc.date;
+            applications.push({ id: 'legacy', amountMinor: round(doc.creditAppliedMinor) - recorded,
+              date: day < doc.date ? doc.date : day });
+          }
+          for (const a of applications) {
+            if (this._hasEvent(applied, 'CREDIT_APPLICATION:' + a.id)) continue;
+            if (a.id === 'legacy' && applied.length > 0) continue;
+            add(await this.creditApplication(tx, doc, a.amountMinor, a.date, a.id, { replay: true }));
+          }
+          const nowActive = (await this._sourceActive(tx, SOURCE.SALE, doc.id))
+            .concat(await this._sourceActive(tx, 'CREDIT_APPLICATION', doc.id));
           await this._linkActive(tx, 'sales', doc, nowActive);
           return posted;
         }

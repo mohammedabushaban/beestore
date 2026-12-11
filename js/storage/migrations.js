@@ -645,6 +645,23 @@
 
         for (const sale of C.sales) {
           if (!sale) continue;
+          // Idempotent: a sale that already carries the v10 receipt split
+          // (e.g. a backup labelled with an older schema) keeps its meaning —
+          // change stays change instead of becoming a customer credit.
+          const alreadySplit = sale.overpaymentMode !== undefined &&
+            (sale.payments || []).every(p => !p || p.appliedMinor != null);
+          if (alreadySplit) {
+            for (const line of (sale.lines || [])) {
+              if (!line) continue;
+              const variant = variantMap.get(line.variantId);
+              if (line.itemCode === undefined) line.itemCode = variant ? (variant.itemCode || variant.sku || '') : '';
+              if (line.listPriceMinor === undefined || line.listPriceMinor === null) {
+                line.listPriceMinor = Math.round(Number(line.unitPriceMinor) || 0);
+              }
+              if (line.priceDiffMinor === undefined || line.priceDiffMinor === null) line.priceDiffMinor = 0;
+            }
+            continue;
+          }
           let remaining = Math.max(0, Math.round(Number(sale.totalMinor) || 0));
           let tendered = 0;
           for (const payment of (sale.payments || [])) {

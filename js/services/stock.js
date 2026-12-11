@@ -395,13 +395,45 @@
       // ones. Sum the signed changes dated on/before `date` instead — the same
       // rule the journal (1200) uses. Only a variant with a legacy movement
       // that has no tracked value falls back to the stored snapshot.
+      //
+      // Performance (L2): read the smaller side of the ledger. For a recent
+      // date, take each variant's current tracked quantity/value and remove
+      // the changes dated after it; for an old date, add up the changes dated
+      // on/before it. Both give the same exact figure.
       const sums = {};
-      for (const mv of await this.repo.listRange('stockMovements', '0000-01-01', date)) {
-        if (!mv.variantId) continue;
-        const acc = sums[mv.variantId] || (sums[mv.variantId] = { qty: 0, value: 0, exact: true });
-        acc.qty += Number(mv.qtyChange) || 0;
-        if (mv.valueChangeMinor == null) acc.exact = false;
-        else acc.value += Math.round(Number(mv.valueChangeMinor) || 0);
+      const today = BeeStore.dates.today();
+      const settings = (await this.repo.get('meta', 'settings')) || {};
+      const start = settings.systemStartDate || '2000-01-01';
+      const span = (a, b) => Math.abs(new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00'));
+      const useAfter = date >= today || span(date, today) < span(start, date);
+      if (useAfter) {
+        const later = date >= today ? []
+          : await this.repo.listRange('stockMovements', BeeStore.dates.addDays(date, 1), '9999-12-31');
+        const after = {};
+        for (const mv of later) {
+          if (!mv.variantId) continue;
+          const acc = after[mv.variantId] || (after[mv.variantId] = { qty: 0, value: 0, exact: true });
+          acc.qty += Number(mv.qtyChange) || 0;
+          if (mv.valueChangeMinor == null) acc.exact = false;
+          else acc.value += Math.round(Number(mv.valueChangeMinor) || 0);
+        }
+        for (const v of variants) {
+          if (v.valueMinor == null) continue;
+          const a = after[v.id] || { qty: 0, value: 0, exact: true };
+          sums[v.id] = {
+            qty: (Number(v.quantity) || 0) - a.qty,
+            value: Math.round(Number(v.valueMinor) || 0) - a.value,
+            exact: a.exact,
+          };
+        }
+      } else {
+        for (const mv of await this.repo.listRange('stockMovements', '0000-01-01', date)) {
+          if (!mv.variantId) continue;
+          const acc = sums[mv.variantId] || (sums[mv.variantId] = { qty: 0, value: 0, exact: true });
+          acc.qty += Number(mv.qtyChange) || 0;
+          if (mv.valueChangeMinor == null) acc.exact = false;
+          else acc.value += Math.round(Number(mv.valueChangeMinor) || 0);
+        }
       }
       let totalCost = 0;
       const lines = [];

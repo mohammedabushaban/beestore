@@ -2,6 +2,69 @@
   'use strict';
   const BeeStore = root.BeeStore || (root.BeeStore = {});
 
+
+  // v4 R10 (M8): readable item summary for statement rows —
+  // «اسم الصنف (مقاس/لون) × الكمية» for the first two lines, «+N أخرى» after.
+  function itemsSummary(lines) {
+    const list = (lines || []).filter(l => l && Number(l.qty));
+    const name = (l) => {
+      const variant = [l.size, l.color].filter(Boolean).join('/');
+      return (l.productName || 'صنف') + (variant ? ' (' + variant + ')' : '') + ' × ' + l.qty;
+    };
+    const shown = list.slice(0, 2).map(name).join('، ');
+    return list.length > 2 ? shown + ' + ' + (list.length - 2) + ' أخرى' : shown;
+  }
+
+  function itemDetails(lines, priceKey) {
+    return (lines || []).filter(l => l && Number(l.qty)).map(l => {
+      const qty = Number(l.qty) || 0;
+      const unit = Math.round(Number(l[priceKey]) || 0);
+      const total = l.lineTotalMinor != null ? Math.round(Number(l.lineTotalMinor) || 0)
+        : l.lineRefundMinor != null ? Math.round(Number(l.lineRefundMinor) || 0)
+          : l.inventoryValueMinor != null ? Math.round(Number(l.inventoryValueMinor) || 0)
+            : unit * qty;
+      return {
+        name: l.productName || 'صنف',
+        variant: [l.size, l.color].filter(Boolean).join('/'),
+        code: l.itemCode || '',
+        qty, unitPriceMinor: unit, lineTotalMinor: total,
+      };
+    });
+  }
+
+  // Chronological order: business date, then time, then creation.
+  function byDateTime(a, b) {
+    return String(a.date || '').localeCompare(String(b.date || '')) ||
+      String(a.time || '').localeCompare(String(b.time || '')) ||
+      String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+      (a.order || 0) - (b.order || 0);
+  }
+
+  // Running balance with opening (before `from`) and closing rows.
+  function runLedger(rows, from, to, openingMinor) {
+    rows.sort(byDateTime);
+    let opening = openingMinor;
+    const inRange = [];
+    for (const r of rows) {
+      if (to && r.date > to) continue;
+      if (from && r.date < from) { opening += r.debitMinor - r.creditMinor; continue; }
+      inRange.push(r);
+    }
+    let running = opening;
+    for (const r of inRange) {
+      running += r.debitMinor - r.creditMinor;
+      r.balanceMinor = running;
+    }
+    return {
+      from: from || null, to: to || null,
+      openingMinor: opening,
+      rows: inRange,
+      debitMinor: inRange.reduce((s, r) => s + r.debitMinor, 0),
+      creditMinor: inRange.reduce((s, r) => s + r.creditMinor, 0),
+      closingMinor: running,
+    };
+  }
+
   class SuppliersService {
     constructor(repo) {
       this.repo = repo;
@@ -123,6 +186,82 @@
       purchases.sort((a, b) => a.date.localeCompare(b.date));
       payments.sort((a, b) => a.date.localeCompare(b.date));
       return { supplier, purchases, payments, returns, balance: await this.balance(supplierId) };
+    }
+
+    /**
+     * v4 R10 (M8): supplier statement ledger. Credit = we owe the supplier
+     * more (purchases); debit = payments and payable-reducing returns. The
+     * running balance is what we owe and equals balance(supplierId, to).
+     * @param {string} supplierId supplier id
+     * @param {object} [options] {from,to}
+     * @returns {Promise<object|null>} {supplier, openingMinor, rows, closingMinor, ...}
+     */
+    async ledger(supplierId, options) {
+      options = options || {};
+      const supplier = await this.repo.get('suppliers', supplierId);
+      if (!supplier) return null;
+      const settings = (await this.repo.get('meta', 'settings')) || {};
+      const methodLabel = (m) => (BeeStore.settings && BeeStore.settings.methodLabel
+        ? BeeStore.settings.methodLabel(settings, m) : m) || m || '';
+      // Older purchase lines carry only a variant id: resolve their names.
+      const variants = new Map((await this.repo.list('variants')).map(v => [v.id, v]));
+      const products = new Map((await this.repo.list('products')).map(p => [p.id, p]));
+      const named = (lines) => (lines || []).map((l) => {
+        if (l.productName) return l;
+        const v = variants.get(l.variantId);
+        const p = v ? products.get(v.productId) : null;
+        return { ...l, productName: p ? p.name : 'صنف', size: v ? v.size : '', color: v ? v.color : '',
+          itemCode: l.itemCode || (v && v.itemCode) || '' };
+      });
+      const rows = [];
+      let order = 0;
+      // Stored as "owed" deltas: credit raises what we owe, debit lowers it.
+      const push = (row) => rows.push({ debitMinor: 0, creditMinor: 0, items: [], order: order++, ...row });
+      const purchases = (await this.repo.query('purchases', 'supplierId', supplierId)).filter(p => p.status !== 'void');
+      for (const p of purchases) {
+        push({
+          date: p.date, time: p.time, createdAt: p.createdAt, type: 'purchase', typeLabel: 'فاتورة شراء',
+          number: p.number + (p.supplierInvoiceNo ? ' / ' + p.supplierInvoiceNo : ''), docId: p.id,
+          description: itemsSummary(named(p.lines)), items: itemDetails(named(p.lines), 'unitCostMinor'),
+          creditMinor: Math.round(Number(p.totalMinor) || 0),
+        });
+        for (const pay of (p.payments || [])) {
+          const amount = Math.round(Number(pay.amountMinor) || 0);
+          if (amount <= 0) continue;
+          push({
+            date: pay.date || p.date, time: (pay.date || p.date) === p.date ? p.time : '',
+            createdAt: p.createdAt, type: 'purchase_payment', typeLabel: 'دفعة على فاتورة',
+            number: p.number, docId: p.id, description: 'دفعة ' + methodLabel(pay.method), debitMinor: amount,
+          });
+        }
+      }
+      for (const pay of await this.repo.query('supplierPayments', 'supplierId', supplierId)) {
+        push({
+          date: pay.date, time: pay.time, createdAt: pay.createdAt, type: 'payment', typeLabel: 'دفعة',
+          number: '', docId: pay.id, description: 'دفعة ' + methodLabel(pay.method) + (pay.note ? ' — ' + pay.note : ''),
+          debitMinor: Math.round(Number(pay.amountMinor) || 0),
+        });
+      }
+      for (const r of await this.repo.query('purchaseReturns', 'supplierId', supplierId)) {
+        if (r.voided) continue;
+        const reduces = r.mode !== 'cash_refund';
+        push({
+          date: r.date, time: r.time, createdAt: r.createdAt, type: 'return', typeLabel: 'مرتجع شراء',
+          number: r.number, docId: r.id,
+          description: itemsSummary(named(r.lines)) + ' — ' + (reduces ? 'تخفيض المستحق' : 'استرداد نقدي (لا يغيّر الرصيد)'),
+          items: itemDetails(named(r.lines), 'unitCostMinor'),
+          debitMinor: reduces ? Math.round(Number(r.totalMinor) || 0) : 0,
+        });
+      }
+      // runLedger accumulates debit − credit; flip so the balance is "owed".
+      for (const r of rows) { const d = r.debitMinor; r.debitMinor = r.creditMinor; r.creditMinor = d; }
+      const opening = Math.round(Number(supplier.openingBalanceMinor) || 0);
+      const ledger = runLedger(rows, options.from, options.to, opening);
+      for (const r of ledger.rows) { const d = r.debitMinor; r.debitMinor = r.creditMinor; r.creditMinor = d; }
+      const debit = ledger.creditMinor;
+      ledger.creditMinor = ledger.debitMinor;
+      ledger.debitMinor = debit;
+      return { supplier, partyType: 'supplier', ...ledger };
     }
 
     async pay(data) {

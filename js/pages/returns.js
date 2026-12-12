@@ -323,6 +323,8 @@
       ]),
       itemsDiv,
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       formField('السبب', reasonInput),
       formField('الزبون (اختياري)', customerSelect),
       formField('طريقة الاسترداد', refundMode),
@@ -357,6 +359,7 @@
           const res = await BeeStore.api.returns.create({
             saleId: null,
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
             lines,
             reason: reasonInput.value.trim(),
             customerId,
@@ -441,6 +444,8 @@
       el('h4', {}, 'الأصناف'),
       linesDiv,
       formField('التاريخ', dateInput, true),
+      // v4 R8: time of a back-dated document (owner).
+      (dateInput._backdate = BeeStore.dialogs.backdateTime(dateInput)).field,
       formField('السبب', reasonInput),
       formField('طريقة الاسترداد', refundMode),
       accountField,
@@ -468,6 +473,7 @@
           const res = await BeeStore.api.returns.create({
             saleId: sale.id,
             date: dateInput.value || BeeStore.dates.today(),
+            time: dateInput._backdate ? dateInput._backdate.value() : undefined,
             lines: returnLines,
             reason: reasonInput.value.trim(),
             refundMode: refundMode.value,

@@ -363,6 +363,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: line.variantId,
             date: sale.date,
+            time: sale.time,
             type: 'sale',
             qtyChange: -line.qty,
             unitCostMinor: line.qty > 0
@@ -481,6 +482,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: line.variantId,
             date: s.date,
+            time: s.time,
             type: 'void_sale',
             qtyChange: line.qty,
             unitCostMinor: line.qty > 0
@@ -505,6 +507,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: null,
             date: s.date,
+            time: s.time,
             type: 'void_sale',
             qtyChange: 0,
             unitCostMinor: 0,

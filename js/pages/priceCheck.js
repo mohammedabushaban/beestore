@@ -118,6 +118,8 @@
         el('span', { class: 'price-chip ' + stockClass }, stockText),
       ]),
       variant.barcode ? el('div', { class: 'price-result-barcode', dir: 'ltr' }, variant.barcode) : null,
+      // v4 R10: the item card is reachable from search results (owner only).
+      BeeStore.itemCard ? BeeStore.itemCard.button(variant.id) : null,
     ]));
   }
 

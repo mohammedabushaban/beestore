@@ -62,6 +62,10 @@
       { value: '12h', label: '12 ساعة (ص/م)' },
       { value: '24h', label: '24 ساعة' },
     ], s.timeFormat === '24h' ? '24h' : '12h');
+    const salaryViewSelect = select([
+      { value: 'daily', label: 'توزيع على أيام الشهر' },
+      { value: 'none', label: 'عدم احتسابها في ربح اليوم' },
+    ], ((s.dayViewAllocation || {}).salaries) === 'none' ? 'none' : 'daily');
 
     container.appendChild(el('div', { class: 'card' }, [
       el('h3', {}, 'معلومات المتجر'),
@@ -71,6 +75,8 @@
       formField('العنوان', addressInput),
       formField('صيغة الوقت', timeFormatSelect, false,
         'يظهر التاريخ والوقت على كل الفواتير والدفعات والمستندات.'),
+      formField('الرواتب في «ربح اليوم»', salaryViewSelect, false,
+        'تقدير إداري فقط: لا يغيّر النقد ولا ربح الشهر.'),
       el('button', {
         class: 'btn btn-primary',
         onclick: async () => {
@@ -80,6 +86,7 @@
             phone: phoneInput.value.trim(),
             address: addressInput.value.trim(),
             timeFormat: timeFormatSelect.value === '24h' ? '24h' : '12h',
+            dayViewAllocation: { ...(s.dayViewAllocation || {}), salaries: salaryViewSelect.value },
           });
           if (saveRes.ok) {
             BeeStore.dates.setTimeFormat(timeFormatSelect.value);

@@ -26,7 +26,7 @@
       const rows = (from || to)
         ? await this.repo.listRange('purchaseReturns', from, to)
         : await this.repo.list('purchaseReturns');
-      rows.sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+      rows.sort(BeeStore.dates.compareDocsDesc);
       return rows;
     }
 
@@ -82,9 +82,13 @@
           // Refund value follows the net value the purchase carried after its
           // invoice discount (v5 §3.1); the last returned unit takes the
           // remaining value exactly so the parts sum to the line value.
-          const lineValue = pline.inventoryValueMinor != null
-            ? Math.round(Number(pline.inventoryValueMinor) || 0)
-            : BeeStore.money.mul(pline.unitCostMinor, pline.qty);
+          // v4 R11.2: the supplier refunds what it charged for the goods; a
+          // landed-cost share (shipping, customs) is not refunded.
+          const lineValue = pline.supplierValueMinor != null
+            ? Math.round(Number(pline.supplierValueMinor) || 0)
+            : pline.inventoryValueMinor != null
+              ? Math.round(Number(pline.inventoryValueMinor) || 0)
+              : BeeStore.money.mul(pline.unitCostMinor, pline.qty);
           const alreadyQty = Number(pline.returnedQty) || 0;
           const alreadyValue = Number(pline.returnedValueMinor) || 0;
           const remainingQty = pline.qty - alreadyQty;
@@ -154,6 +158,7 @@
             id: BeeStore.ids.randomId('stm'),
             variantId: line.variantId,
             date: ret.date,
+            time: ret.time,
             type: 'purchase_return',
             qtyChange: -line.qty,
             unitCostMinor: line.qty > 0

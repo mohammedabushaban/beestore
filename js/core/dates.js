@@ -129,6 +129,19 @@
     return sa < sb ? -1 : 1;
   }
 
+  /**
+   * v4 R8: chronological order of documents — business date, then time,
+   * then creation, then number. Time never moves a document to another day.
+   * Use `compareDocsDesc` for newest-first lists.
+   */
+  function compareDocs(a, b) {
+    return String((a && a.date) || '').localeCompare(String((b && b.date) || '')) ||
+      String((a && a.time) || '').localeCompare(String((b && b.time) || '')) ||
+      String((a && a.createdAt) || '').localeCompare(String((b && b.createdAt) || '')) ||
+      String((a && a.number) || '').localeCompare(String((b && b.number) || ''));
+  }
+  function compareDocsDesc(a, b) { return compareDocs(b, a); }
+
   function addDays(dateStr, days) {
     const d = parseDate(dateStr);
     if (!d) return dateStr;
@@ -173,6 +186,7 @@
     pad, today, now, nowTime, parseDate, formatDate, formatDateTime,
     setTimeFormat, getTimeFormat, formatTime, docTime, formatDocDateTime,
     monthKey, daysInMonth, addDays, addMonths, startOfMonth, endOfMonth, diffDays,
+    compareDocs, compareDocsDesc,
     monthOf, monthRange, isSameMonth, compare, setClock, resetClock,
   };
   if (typeof module !== 'undefined') module.exports = BeeStore.dates;

@@ -153,6 +153,93 @@
       return movements;
     }
 
+    /**
+     * v4 R10 (M8): item card (بطاقة الصنف / حركة الصنف) — every movement of
+     * one variant with its document, quantity in/out, unit cost and running
+     * quantity and value. Rows before `from` form the opening line; without
+     * `to` the closing quantity equals the variant's current stock.
+     * @param {string} variantId variant id
+     * @param {object} [options] {from,to}
+     * @returns {Promise<object|null>} {variant, productName, openingQty, openingValueMinor, rows, closingQty, closingValueMinor, ...}
+     */
+    async itemCard(variantId, options) {
+      options = options || {};
+      const variant = await this.repo.get('variants', variantId);
+      if (!variant) return null;
+      const product = await this.repo.get('products', variant.productId);
+      const movements = await this.repo.query('stockMovements', 'variantId', variantId);
+      movements.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) ||
+        String(a.time || '').localeCompare(String(b.time || '')) ||
+        String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      const LABELS = {
+        opening: 'رصيد افتتاحي', purchase: 'شراء', sale: 'بيع', sale_return: 'مرتجع بيع',
+        purchase_return: 'مرتجع شراء', adjustment: 'تسوية', stocktake: 'جرد',
+        revaluation: 'إعادة تقييم التكلفة', void_sale: 'إلغاء فاتورة بيع',
+        void_purchase: 'إلغاء فاتورة شراء', import: 'استيراد',
+      };
+      const COLLECTIONS = {
+        sale: 'sales', void_sale: 'sales', sale_return: 'salesReturns',
+        purchase: 'purchases', void_purchase: 'purchases', purchase_return: 'purchaseReturns',
+      };
+      const docs = new Map();
+      const docOf = async (m) => {
+        const coll = COLLECTIONS[m.refType || m.type];
+        if (!coll || !m.refId) return null;
+        const key = coll + ':' + m.refId;
+        if (!docs.has(key)) docs.set(key, await this.repo.get(coll, m.refId));
+        const doc = docs.get(key);
+        return doc ? { collection: coll, id: doc.id, number: doc.number || '', time: doc.time || '' } : null;
+      };
+      const localTime = (iso) => {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      };
+      let qty = 0;
+      let value = 0;
+      let exact = true;
+      let openingQty = 0;
+      let openingValue = 0;
+      const rows = [];
+      for (const m of movements) {
+        if (options.to && m.date > options.to) continue;
+        const change = Number(m.qtyChange) || 0;
+        const valueChange = m.valueChangeMinor != null ? Math.round(Number(m.valueChangeMinor) || 0)
+          : Math.round(change * (Number(m.unitCostMinor) || 0));
+        if (m.valueChangeMinor == null) exact = false;
+        qty += change;
+        value += valueChange;
+        if (options.from && m.date < options.from) { openingQty = qty; openingValue = value; continue; }
+        const doc = await docOf(m);
+        rows.push({
+          id: m.id, date: m.date, time: m.time || (doc && doc.time) || localTime(m.createdAt),
+          type: m.type, typeLabel: LABELS[m.type] || m.type || '',
+          document: doc, note: m.note || m.reason || '',
+          qtyIn: change > 0 ? change : 0, qtyOut: change < 0 ? -change : 0,
+          unitCostMinor: Math.round(Number(m.unitCostMinor) || 0),
+          valueChangeMinor: valueChange,
+          runningQty: qty, runningValueMinor: value,
+        });
+      }
+      return {
+        variant: {
+          id: variant.id, size: variant.size, color: variant.color, itemCode: variant.itemCode || '',
+          barcode: variant.barcode || '', quantity: Number(variant.quantity) || 0,
+        },
+        productName: product ? product.name : '',
+        from: options.from || null, to: options.to || null,
+        openingQty: options.from ? openingQty : 0,
+        openingValueMinor: options.from ? openingValue : 0,
+        rows,
+        qtyInTotal: rows.reduce((sum, r) => sum + r.qtyIn, 0),
+        qtyOutTotal: rows.reduce((sum, r) => sum + r.qtyOut, 0),
+        closingQty: qty,
+        closingValueMinor: value,
+        valueTracked: exact,
+      };
+    }
+
     /** Posts a manual quantity adjustment in one transaction.
      * @param {string} variantId variant id
      * @param {number} qtyChange signed delta
@@ -308,13 +395,45 @@
       // ones. Sum the signed changes dated on/before `date` instead — the same
       // rule the journal (1200) uses. Only a variant with a legacy movement
       // that has no tracked value falls back to the stored snapshot.
+      //
+      // Performance (L2): read the smaller side of the ledger. For a recent
+      // date, take each variant's current tracked quantity/value and remove
+      // the changes dated after it; for an old date, add up the changes dated
+      // on/before it. Both give the same exact figure.
       const sums = {};
-      for (const mv of await this.repo.listRange('stockMovements', '0000-01-01', date)) {
-        if (!mv.variantId) continue;
-        const acc = sums[mv.variantId] || (sums[mv.variantId] = { qty: 0, value: 0, exact: true });
-        acc.qty += Number(mv.qtyChange) || 0;
-        if (mv.valueChangeMinor == null) acc.exact = false;
-        else acc.value += Math.round(Number(mv.valueChangeMinor) || 0);
+      const today = BeeStore.dates.today();
+      const settings = (await this.repo.get('meta', 'settings')) || {};
+      const start = settings.systemStartDate || '2000-01-01';
+      const span = (a, b) => Math.abs(new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00'));
+      const useAfter = date >= today || span(date, today) < span(start, date);
+      if (useAfter) {
+        const later = date >= today ? []
+          : await this.repo.listRange('stockMovements', BeeStore.dates.addDays(date, 1), '9999-12-31');
+        const after = {};
+        for (const mv of later) {
+          if (!mv.variantId) continue;
+          const acc = after[mv.variantId] || (after[mv.variantId] = { qty: 0, value: 0, exact: true });
+          acc.qty += Number(mv.qtyChange) || 0;
+          if (mv.valueChangeMinor == null) acc.exact = false;
+          else acc.value += Math.round(Number(mv.valueChangeMinor) || 0);
+        }
+        for (const v of variants) {
+          if (v.valueMinor == null) continue;
+          const a = after[v.id] || { qty: 0, value: 0, exact: true };
+          sums[v.id] = {
+            qty: (Number(v.quantity) || 0) - a.qty,
+            value: Math.round(Number(v.valueMinor) || 0) - a.value,
+            exact: a.exact,
+          };
+        }
+      } else {
+        for (const mv of await this.repo.listRange('stockMovements', '0000-01-01', date)) {
+          if (!mv.variantId) continue;
+          const acc = sums[mv.variantId] || (sums[mv.variantId] = { qty: 0, value: 0, exact: true });
+          acc.qty += Number(mv.qtyChange) || 0;
+          if (mv.valueChangeMinor == null) acc.exact = false;
+          else acc.value += Math.round(Number(mv.valueChangeMinor) || 0);
+        }
       }
       let totalCost = 0;
       const lines = [];

@@ -911,6 +911,18 @@
    * @param {string} methodId payment method id
    * @returns {number} signed balance in minor units
    */
+  // Money still held by card/wallet providers at the end of `month` (all
+  // clearing methods together), from the month buckets — no document scan.
+  function clearingThrough(summary, month) {
+    let total = 0;
+    for (const key of monthKeys(summary)) {
+      if (key > month) continue;
+      const methods = (summary.months[key] && summary.months[key].methods) || {};
+      for (const id of Object.keys(methods)) total += Number(methods[id]) || 0;
+    }
+    return total;
+  }
+
   function methodBalance(summary, methodId) {
     return (summary && summary.methodBalances && summary.methodBalances[methodId]) || 0;
   }
@@ -937,6 +949,7 @@
     overdue,
     balance,
     methodBalance,
+    clearingThrough,
   };
   if (typeof module !== 'undefined') module.exports = BeeStore.summary;
 })(typeof window !== 'undefined' ? window : globalThis);

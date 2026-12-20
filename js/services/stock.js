@@ -249,7 +249,13 @@
      * @returns {Promise<Object>} created movement
      * @throws {BeeError} NOT_FOUND|PERIOD_CLOSED
      */
-    async adjust(variantId, qtyChange, reason, date, note) {
+    async adjust(variantId, qtyChange, reason, date, note, options) {
+      // What the difference means decides where its value goes:
+      //  'count'   — a real count difference (found/lost goods): P&L 5020;
+      //  'opening' — a quantity entered wrongly at the start: opening
+      //              equity 3030, never profit (same as the reclass tool).
+      // New goods are never an adjustment: they are a purchase invoice.
+      const treatment = options && options.treatment === 'opening' ? 'opening' : 'count';
       const movement = await this.repo.transaction(async (tx) => {
         await BeeStore.periods.assertOpen(tx, date || BeeStore.dates.today());
         const variant = await tx.get('variants', variantId);
@@ -276,6 +282,7 @@
           createdAt: BeeStore.dates.now(),
           journalEntryIds: [],
         };
+        if (treatment === 'opening') m.pnlTreatment = 'equity';
         tx.put('stockMovements', m);
         tx.put('variants', variant);
         if (BeeStore.posting && qty !== 0 && change.valueChangeMinor !== 0) {

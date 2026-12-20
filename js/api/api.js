@@ -351,7 +351,7 @@
       movements: async (variantId) => ok(await BeeStore.stock.movements(variantId)),
       itemCard: async (variantId, options) => ok(await BeeStore.stock.itemCard(variantId, options)),
       valueAsOf: async (date) => ok(await BeeStore.stock.valueAsOf(date)),
-      adjust: async (variantId, qtyChange, reason, date, note) => ok(await BeeStore.stock.adjust(variantId, qtyChange, reason, date, note)),
+      adjust: async (variantId, qtyChange, reason, date, note, options) => ok(await BeeStore.stock.adjust(variantId, qtyChange, reason, date, note, options)),
       stocktake: async (items, date) => ok(await BeeStore.stock.stocktake(items, date)),
       recalculate: async () => ok(await BeeStore.stock.recalculateStock()),
       verify: async () => ok(await BeeStore.stock.verifyStock()),

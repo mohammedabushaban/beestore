@@ -421,24 +421,101 @@
     });
   }
 
+  /**
+   * Asks what a stock change means before it is saved, so new goods never
+   * become profit by accident:
+   *  increase — new goods (→ purchase invoice), wrong opening quantity
+   *             (→ opening equity, no profit), or a real count surplus
+   *             (→ profit);
+   *  decrease — damaged/lost/count shortage (→ loss), or wrong opening
+   *             quantity (→ opening equity, no loss).
+   * @param {function(): number} getDiff current signed quantity change
+   * @returns {{el: HTMLElement, choice: function(): (string|null), refresh: function()}}
+   */
+  function _adjustmentMeaning(getDiff) {
+    const box = el('div', { class: 'form-group adjust-meaning' });
+    let current = null;
+    let lastSign = 0;
+    const option = (value, title, hint) => {
+      const radio = el('input', { type: 'radio', name: 'adjust-meaning', value });
+      radio.addEventListener('change', () => { current = value; render(); });
+      radio.checked = current === value;
+      return el('label', { class: 'adjust-option' + (current === value ? ' selected' : '') }, [
+        radio,
+        el('span', {}, [el('strong', {}, title), el('span', { class: 'form-hint' }, hint)]),
+      ]);
+    };
+    function render() {
+      const diff = getDiff();
+      const sign = diff > 0 ? 1 : diff < 0 ? -1 : 0;
+      if (sign !== lastSign) { current = null; lastSign = sign; }
+      box.innerHTML = '';
+      if (!sign) return;
+      box.appendChild(el('label', { class: 'form-label' }, (sign > 0 ? 'سبب الزيادة' : 'سبب النقص') + ' *'));
+      if (sign > 0) {
+        box.appendChild(option('purchase', 'بضاعة جديدة اشتريتها',
+          'تُسجَّل كفاتورة مشتريات (المخزون والمورد/الدفع) — لا تُحسب ربحاً.'));
+        box.appendChild(option('opening', 'تصحيح كمية سُجّلت خطأ في البداية',
+          'تُضاف للرصيد الافتتاحي — لا ربح ولا خسارة.'));
+        box.appendChild(option('count', 'زيادة وُجدت فعلاً في الجرد',
+          'قطع زائدة لم تكن مسجّلة — تُحسب «زيادة مخزون» في الأرباح والفروقات.'));
+      } else {
+        box.appendChild(option('count', 'تالف / مفقود / نقص في الجرد',
+          'يُحسب خسارة مخزون.'));
+        box.appendChild(option('opening', 'تصحيح كمية سُجّلت خطأ في البداية',
+          'يُخصم من الرصيد الافتتاحي — لا خسارة.'));
+      }
+      if (current === 'purchase') {
+        box.appendChild(el('div', { class: 'alert alert-info' }, [
+          el('span', {}, 'البضاعة الجديدة تُسجَّل من فاتورة مشتريات وليس بالتسوية. '),
+          el('button', {
+            class: 'btn btn-sm btn-primary', type: 'button',
+            onclick: () => {
+              document.querySelectorAll('.dialog-overlay').forEach(o => o.remove());
+              if (BeeStore.router && BeeStore.router.navigate) BeeStore.router.navigate('/purchases');
+              setTimeout(() => {
+                const page = BeeStore.pages && BeeStore.pages.purchases;
+                if (page && page.openNew) page.openNew();
+              }, 300);
+            },
+          }, 'فتح فاتورة مشتريات'),
+        ]));
+      }
+    }
+    render();
+    return {
+      el: box,
+      choice: () => current,
+      refresh: render,
+    };
+  }
+
+  // Saves an adjustment once its meaning is chosen. Returns false when the
+  // user still has to choose, or chose «new goods» (→ purchase invoice).
+  function _meaningReady(meaning) {
+    const c = meaning.choice();
+    if (!c) { toast('اختر سبب التغيير في الكمية', 'error'); return false; }
+    if (c === 'purchase') { toast('سجّل البضاعة الجديدة من فاتورة مشتريات', 'error'); return false; }
+    return true;
+  }
+
   async function _editQuantity(variant) {
     const qtyInput = input('number', String(variant.quantity || 0), { min: -1000000, step: 1 });
-    const reasonSelect = select([
-      { value: 'تالف', label: 'تالف' },
-      { value: 'فقد', label: 'فقد' },
-      { value: 'زيادة', label: 'زيادة' },
-      { value: 'جرد', label: 'جرد' },
-      { value: 'تصحيح', label: 'تصحيح' },
-    ], 'تصحيح');
+    const current = Number(variant.quantity) || 0;
+    const meaning = _adjustmentMeaning(() => {
+      const target = Number(qtyInput.value);
+      return Number.isInteger(target) ? target - current : 0;
+    });
+    qtyInput.addEventListener('input', meaning.refresh);
     const dateInput = input('date', BeeStore.dates.today());
     const noteInput = input('text', '', { placeholder: 'ملاحظة اختيارية' });
     const { overlay } = BeeStore.dialogs.openDialog(
       'تعديل الكمية: ' + [variant.itemCode, variant.size, variant.color].filter(Boolean).join(' '),
       [
         formField('الكمية الفعلية الجديدة', qtyInput, true,
-          'الكمية الحالية: ' + String(variant.quantity || 0) +
+          'الكمية الحالية: ' + String(current) +
           ' — سيُنشأ حركة تسوية بالفرق'),
-        formField('سبب التسوية', reasonSelect, true),
+        meaning.el,
         formField('التاريخ', dateInput, true),
         formField('ملاحظة', noteInput),
         el('button', {
@@ -449,12 +526,16 @@
               toast('أدخل كمية صحيحة غير سالبة', 'error');
               return;
             }
-            const diff = target - (Number(variant.quantity) || 0);
+            const diff = target - current;
             if (diff === 0) { toast('الكمية لم تتغير'); overlay.remove(); return; }
+            if (!_meaningReady(meaning)) return;
+            const treatment = meaning.choice();
+            const reason = treatment === 'opening' ? 'تصحيح رصيد افتتاحي'
+              : (diff > 0 ? 'زيادة جرد' : 'نقص/تالف');
             const res = await BeeStore.api.stock.adjust(
-              variant.id, diff, reasonSelect.value,
+              variant.id, diff, reason,
               dateInput.value || BeeStore.dates.today(),
-              noteInput.value.trim() || reasonSelect.value);
+              noteInput.value.trim() || reason, { treatment });
             if (res.ok) {
               toast('تم تعديل الكمية');
               overlay.remove();
@@ -1021,19 +1102,26 @@
 
   function _adjustStock(variantId) {
     const qtyInput = input('number', '', { placeholder: 'التغيير (+/-)' });
-    const reasonInput = input('text', '', { placeholder: 'السبب' });
+    const reasonInput = input('text', '', { placeholder: 'ملاحظة' });
     const dateInput = input('date', BeeStore.dates.today());
+    const meaning = _adjustmentMeaning(() => Number(qtyInput.value) || 0);
+    qtyInput.addEventListener('input', meaning.refresh);
 
     const { overlay } = BeeStore.dialogs.openDialog('تسوية مخزون', [
       formField('التاريخ', dateInput, true),
       formField('التغيير في الكمية', qtyInput, true),
-      formField('السبب', reasonInput),
+      meaning.el,
+      formField('ملاحظة', reasonInput),
       el('button', {
         class: 'btn btn-primary',
         onclick: async () => {
           const qty = Number(qtyInput.value);
-          if (!qty) { toast('أدخل كمية صحيحة', 'error'); return; }
-          const res = await BeeStore.api.stock.adjust(variantId, qty, reasonInput.value.trim(), dateInput.value || BeeStore.dates.today());
+          if (!qty || !Number.isInteger(qty)) { toast('أدخل كمية صحيحة', 'error'); return; }
+          if (!_meaningReady(meaning)) return;
+          const treatment = meaning.choice();
+          const reason = treatment === 'opening' ? 'تصحيح رصيد افتتاحي' : (qty > 0 ? 'زيادة جرد' : 'نقص/تالف');
+          const res = await BeeStore.api.stock.adjust(variantId, qty, reason,
+            dateInput.value || BeeStore.dates.today(), reasonInput.value.trim() || reason, { treatment });
           if (res.ok) { toast('تم التسوية'); overlay.remove(); }
           else toast(res.error.message, 'error');
         },

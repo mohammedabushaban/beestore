@@ -134,7 +134,7 @@
       for (const c of expenseCategories) catMap[c.id] = c.name;
       let singleTotal = 0;
       for (const e of expenses) {
-        const key = e.categoryName || catMap[e.categoryId] || 'أخرى';
+        const key = BeeStore.expenseCategoryLabel(e.categoryName || catMap[e.categoryId]);
         if ((e.allocation || {}).mode === 'spread') {
           for (const s of BeeStore.expenses.spreadShares(e)) {
             if (s.month >= fromM && s.month <= toM) {

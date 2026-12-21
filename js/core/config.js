@@ -16,5 +16,13 @@
     lockName: 'beestore-single-tab',
     lockTimeout: 5000,
   };
+  // An expense without a category (legacy default «أخرى») posts to 6095
+  // «مصاريف أخرى»; every report groups it under that same name so the
+  // document and journal reports show one category, not two.
+  BeeStore.OTHER_EXPENSE_CATEGORY = 'مصاريف أخرى';
+  BeeStore.expenseCategoryLabel = function (name) {
+    const n = String(name || '').trim();
+    return (!n || n === 'أخرى') ? BeeStore.OTHER_EXPENSE_CATEGORY : n;
+  };
   if (typeof module !== 'undefined') module.exports = BeeStore.config;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,7 +4,7 @@
 | File | Responsibility | Exports | Depends On |
 |------|---------------|---------|------------|
 | `namespace.js` | Global namespace + version | `BeeStore`, `BeeStore.version`, `BeeStore.schemaVersion` | — |
-| `config.js` | App constants (DB name, paths, lock) | `BeeStore.config` | `namespace.js` |
+| `config.js` | App constants (DB name, paths, lock) + `expenseCategoryLabel` (empty/«أخرى» → «مصاريف أخرى», the 6095 name) | `BeeStore.config`, `BeeStore.expenseCategoryLabel` | `namespace.js` |
 | `money.js` | Minor-unit money math (parse/format/round, Eastern-digit normalization, largest-remainder `allocate`) | `BeeStore.money.{roundMinor,parseDecimal,normalizeDigits,fromMajor,toMajor,format,add,sub,mul,sum,allocate}` | `namespace.js` |
 | `dates.js` | `compareDocs`/`compareDocsDesc` (date → time → createdAt → number); Business dates (local YYYY-MM-DD), month ops (monthOf/monthRange/addMonths/daysInMonth/isSameMonth/compare), injectable clock; v4 R8 record time display (`formatTime` 12h ص/م or 24h via `setTimeFormat`, `docTime` = stored `time` or same-day `createdAt`, `formatDocDateTime`) | `BeeStore.dates.{today,now,nowTime,parseDate,formatDate,formatDateTime,setTimeFormat,getTimeFormat,formatTime,docTime,formatDocDateTime,monthKey,daysInMonth,addDays,addMonths,startOfMonth,endOfMonth,diffDays,monthOf,monthRange,isSameMonth,compare,setClock,resetClock}` | `namespace.js` |
 | `ids.js` | Prefixed random IDs, barcode generation | `BeeStore.ids.{randomId,nextBarcode,eanCheckDigit}` | `namespace.js` |

@@ -4,8 +4,8 @@
 None. v5 §13 build order A1–A6 is complete; remaining work is the v4 milestones below.
 
 ## Current state (verified 2026-12-21)
-- App `3.6.0-lite`, `schemaVersion` 11, `dbVersion` 10, summary `VERSION` 11
-  (payment-method clearing balances).
+- App `3.6.0-lite`, `schemaVersion` 11, `dbVersion` 10, summary `VERSION` 12
+  (12 = uncategorised expenses grouped as «مصاريف أخرى» like account 6095).
 - Purchase invoices now search **products** by name/item code/barcode (not a
   flat size/colour variant list), load the chosen product's variants, prefill
   cost from the variant, and offer inline Quick Add. A product created there is
@@ -74,7 +74,7 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   'opening'|'value'})` (wrong old cost → 3030, IAS 8; real fall in value →
   5030, IAS 2; new batch → purchase invoice). Settings → الصيانة «تصنيف
   تعديلات التكلفة السابقة» moves chosen past revaluations 5030 → 3030.
-- Node suite: 52 test files / 333 tests pass
+- Node suite: 53 test files / 334 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
   `ui-purchases.html` 7/7, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5, `ui-stock-adjust.html` 8/8); offline

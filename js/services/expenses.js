@@ -164,7 +164,7 @@
       let total = 0;
       const byCategory = {};
       for (const e of all) {
-        const key = e.categoryName || 'أخرى';
+        const key = BeeStore.expenseCategoryLabel(e.categoryName);
         for (const s of this.spreadShares(e)) {
           if (s.month > dm) {
             total += s.amountMinor;
@@ -295,7 +295,7 @@
           date,
           month,
           categoryId: data.categoryId,
-          categoryName: data.categoryName || (data.categoryId ? (catMap[data.categoryId] || '') : '') || 'أخرى',
+          categoryName: BeeStore.expenseCategoryLabel(data.categoryName || (data.categoryId ? (catMap[data.categoryId] || '') : '')),
           amountMinor,
           method,
           methodKind,
@@ -647,7 +647,7 @@
           expenseId: e.id,
           date: e.date,
           dueDate: e.dueDate || null,
-          categoryName: e.categoryName || 'أخرى',
+          categoryName: BeeStore.expenseCategoryLabel(e.categoryName),
           description: e.description || '',
           payee: e.payee || '',
           amountMinor: amount,

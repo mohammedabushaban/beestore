@@ -47,9 +47,18 @@
     return roundMinor(qty * unit);
   }
 
-  function isEquityCorrectionType(movement) {
-    return !!movement &&
-      (movement.type === 'adjustment' || movement.type === 'stocktake');
+  function isEquityCorrectionType(movement, kind) {
+    if (!movement) return false;
+    if (kind === 'revaluation') return movement.type === 'revaluation';
+    return movement.type === 'adjustment' || movement.type === 'stocktake';
+  }
+
+  // Revaluations carry no «تصحيح» note: by default the preview lists every
+  // one still in the P&L, and the apply step needs explicit movementIds.
+  function isSelected(movement, kind, selectedIds, note) {
+    if (selectedIds) return selectedIds.has(String(movement.id));
+    if (kind === 'revaluation') return true;
+    return String(movement.note || '').trim() === note;
   }
 
   class MaintenanceService {
@@ -84,11 +93,14 @@
      * Read-only preview of initial-stock corrections that still sit in stock
      * P&L. By default it selects adjustment/stocktake movements whose reason
      * is «تصحيح»; pass {movementIds:[...]} to target explicit records.
-     * @param {object} [options] {movementIds?:string[],note?:string}
+     * kind:'revaluation' lists manual cost changes (5030) instead: every one
+     * still in the P&L, or the given movementIds.
+     * @param {object} [options] {movementIds?:string[],note?:string,kind?:'stock'|'revaluation'}
      * @returns {Promise<object>} candidates, already reclassified, totals
      */
     async previewStockEquityReclassification(options) {
       options = options || {};
+      const kind = options.kind === 'revaluation' ? 'revaluation' : 'stock';
       const selectedIds = Array.isArray(options.movementIds)
         ? new Set(options.movementIds.map(String)) : null;
       const note = options.note != null
@@ -136,6 +148,14 @@
           qtyChange: Number(movement.qtyChange) || 0,
           valueChangeMinor: trackedValue(movement),
           note: movement.note || '',
+          time: movement.time || '',
+          qtyOnHand: Number(movement.balanceAfter) || 0,
+          newCostMinor: movement.avgCostAfterMinor != null ? Number(movement.avgCostAfterMinor) : null,
+          oldCostMinor: movement.type === 'revaluation' && movement.avgCostAfterMinor != null &&
+            Number(movement.balanceAfter) > 0
+            ? Math.round(Number(movement.avgCostAfterMinor) -
+              trackedValue(movement) / Number(movement.balanceAfter))
+            : null,
           journalState: hasReclass ? 'reclassified' : (hasOriginal ? 'posted' : 'unposted'),
           journalNumbers: active.map(e => e.number).filter(Boolean),
         };
@@ -146,11 +166,9 @@
       let totalMinor = 0;
       let alreadyMinor = 0;
       for (const movement of movements) {
-        if (!isEquityCorrectionType(movement)) continue;
+        if (!isEquityCorrectionType(movement, kind)) continue;
         const flagged = movement.pnlTreatment === 'equity';
-        const selected = selectedIds
-          ? selectedIds.has(String(movement.id))
-          : String(movement.note || '').trim() === note;
+        const selected = isSelected(movement, kind, selectedIds, note);
         if (!flagged && !selected) continue;
         const value = trackedValue(movement);
         if (!flagged && value === 0) continue;
@@ -188,6 +206,10 @@
      */
     async reclassifyStockEquity(options) {
       options = options || {};
+      const kind = options.kind === 'revaluation' ? 'revaluation' : 'stock';
+      if (kind === 'revaluation' && !Array.isArray(options.movementIds)) {
+        throw BeeStore.errors.err('VALIDATION', 'اختر حركات تعديل التكلفة المراد تصنيفها');
+      }
       if (!BeeStore.posting || !BeeStore.posting.available() ||
         !BeeStore.journal || !BeeStore.journal.activeForSourceTx) {
         throw BeeStore.errors.err('VALIDATION', 'خدمة الترحيل المحاسبي غير محمّلة');
@@ -203,11 +225,8 @@
       await this.repo.transaction(async (tx) => {
         const movements = await tx.list('stockMovements');
         for (const movement of movements) {
-          if (!isEquityCorrectionType(movement)) continue;
-          const selected = selectedIds
-            ? selectedIds.has(String(movement.id))
-            : String(movement.note || '').trim() === note;
-          if (!selected) continue;
+          if (!isEquityCorrectionType(movement, kind)) continue;
+          if (!isSelected(movement, kind, selectedIds, note)) continue;
           if (movement.pnlTreatment === 'equity') {
             skipped.push({ id: movement.id, reason: 'already' });
             continue;
@@ -230,11 +249,16 @@
 
           let entry = null;
           if (reclass.length === 0) {
-            entry = original.length > 0
-              ? await BeeStore.posting.stockEquityReclass(tx, movement, value)
-              : await BeeStore.posting.stockEquityAdjustment(tx, movement, value, {
+            if (original.length > 0) {
+              entry = await BeeStore.posting.stockEquityReclass(tx, movement, value);
+            } else if (movement.type === 'revaluation') {
+              entry = await BeeStore.posting.revaluation(tx,
+                { ...movement, pnlTreatment: 'equity' }, value, { replay: true });
+            } else {
+              entry = await BeeStore.posting.stockEquityAdjustment(tx, movement, value, {
                 replay: true,
               });
+            }
             if (entry) BeeStore.posting.link(movement, entry);
           }
 
@@ -255,7 +279,8 @@
 
       if (BeeStore.audit && applied.length > 0) {
         BeeStore.audit.record('stock_equity_reclass', 'stock', null,
-          'تصنيف ' + applied.length + ' تسوية مخزون كرصيد افتتاحي بمقدار ' + totalMinor);
+          'تصنيف ' + applied.length + (kind === 'revaluation' ? ' تعديل تكلفة' : ' تسوية مخزون') +
+          ' كرصيد افتتاحي بمقدار ' + totalMinor);
       }
       return { applied, skipped, totalMinor, count: applied.length };
     }

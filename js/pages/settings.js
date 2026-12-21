@@ -722,6 +722,23 @@
     ]);
     container.appendChild(equityCard);
 
+    const revalBox = el('div', { id: 'revaluation-equity-reclass' });
+    container.appendChild(el('div', { class: 'card' }, [
+      el('h3', {}, 'تصنيف تعديلات التكلفة السابقة'),
+      el('p', { class: 'form-hint' },
+        'تعديل التكلفة يدوياً يُسجَّل خسارة/ربح «تسوية تكلفة» (5030) في يومه. إذا كانت التكلفة القديمة مسجّلة خطأ من البداية ' +
+        'فهو تصحيح للرصيد الافتتاحي (معيار IAS 8) وليس خسارة ذلك اليوم. اختر الحركات التي تنطبق عليها هذه الحالة فقط — ' +
+        'الانخفاض الفعلي في قيمة البضاعة يبقى خسارة. يُضاف قيد تصنيف جديد (5030 ← 3030)؛ لا يُعدّل أو يُحذف أي قيد قديم.'),
+      el('div', { class: 'dialog-actions' }, [
+        el('button', {
+          class: 'btn btn-secondary',
+          type: 'button',
+          onclick: () => _previewRevaluationEquity(revalBox),
+        }, 'عرض تعديلات التكلفة'),
+      ]),
+      revalBox,
+    ]));
+
     const auditBox = el('div', { id: 'payment-audit' });
     container.appendChild(el('div', { class: 'card' }, [
       el('h3', {}, 'مراجعة طرق الدفع والحسابات'),
@@ -878,6 +895,71 @@
           formatMoney(res.data.totalMinor) + ')', 'success');
         await _previewStockEquity(host);
       });
+  }
+
+  async function _previewRevaluationEquity(host) {
+    host.innerHTML = '<p class="form-hint">جاري فحص تعديلات التكلفة...</p>';
+    const res = await BeeStore.api.maintenance.previewStockEquityReclassification({ kind: 'revaluation' });
+    host.innerHTML = '';
+    if (!res.ok) {
+      host.appendChild(el('p', { class: 'alert alert-danger' }, res.error.message));
+      return;
+    }
+    const d = res.data;
+    if (d.alreadyCount > 0) {
+      host.appendChild(el('p', { class: 'form-hint' },
+        'سبق تصنيف ' + d.alreadyCount + ' تعديل تكلفة كرصيد افتتاحي (صافي ' + formatMoney(d.alreadyMinor) + ').'));
+    }
+    if (d.count === 0) {
+      host.appendChild(el('p', { class: 'alert alert-success' }, 'لا توجد تعديلات تكلفة محسوبة في الأرباح والخسائر.'));
+      return;
+    }
+    const checks = [];
+    const total = el('strong', {}, formatMoney(0));
+    const applyBtn = el('button', { class: 'btn btn-danger', type: 'button', disabled: true }, 'تصنيف المحدد كرصيد افتتاحي');
+    const refresh = () => {
+      const chosen = checks.filter(c => c.box.checked);
+      total.textContent = formatMoney(chosen.reduce((sum, c) => sum + c.row.valueChangeMinor, 0));
+      applyBtn.disabled = chosen.length === 0;
+    };
+    const cost = (v) => (v == null ? '—' : formatMoney(v));
+    const rows = d.candidates.map(c => {
+      const box = el('input', { type: 'checkbox', 'data-movement': c.id });
+      box.addEventListener('change', refresh);
+      checks.push({ box, row: c });
+      return el('tr', {}, [
+        el('td', {}, box),
+        el('td', {}, c.date + (c.time ? ' ' + String(c.time).slice(0, 5) : '')),
+        el('td', {}, [c.itemCode, c.productName, c.size, c.color].filter(Boolean).join(' ')),
+        el('td', {}, cost(c.oldCostMinor) + ' ← ' + cost(c.newCostMinor)),
+        el('td', {}, String(c.qtyOnHand)),
+        el('td', {}, formatMoney(c.valueChangeMinor)),
+        el('td', {}, c.note || ''),
+      ]);
+    });
+    host.appendChild(el('div', { class: 'table-wrapper' },
+      el('table', { class: 'data-table' }, [
+        el('thead', {}, el('tr', {}, [
+          el('th', {}, ''), el('th', {}, 'التاريخ'), el('th', {}, 'الصنف'), el('th', {}, 'التكلفة (قديمة ← جديدة)'),
+          el('th', {}, 'الكمية'), el('th', {}, 'أثر القيمة'), el('th', {}, 'الملاحظة'),
+        ])),
+        el('tbody', {}, rows),
+      ])));
+    host.appendChild(el('p', { class: 'form-hint' }, ['صافي المحدد: ', total,
+      ' — سالب = خسارة تُزال من الأرباح والخسائر وتُخصم من الرصيد الافتتاحي.']));
+    applyBtn.addEventListener('click', () => {
+      const ids = checks.filter(c => c.box.checked).map(c => c.row.id);
+      confirmDialog('تصنيف تعديلات التكلفة',
+        'سيُضاف قيد تصنيف من «تسوية تكلفة المخزون» (5030) إلى حقوق الملكية الافتتاحية (3030) لـ ' + ids.length +
+        ' حركة. استخدمه فقط إذا كانت التكلفة القديمة مسجّلة خطأ. هل تريد المتابعة؟',
+        async () => {
+          const r = await BeeStore.api.maintenance.reclassifyStockEquity({ kind: 'revaluation', movementIds: ids });
+          if (!r.ok) { toast(r.error.message, 'error'); return; }
+          toast('تم تصنيف ' + r.data.count + ' تعديل تكلفة (صافي ' + formatMoney(r.data.totalMinor) + ')', 'success');
+          await _previewRevaluationEquity(host);
+        });
+    });
+    host.appendChild(el('div', { class: 'dialog-actions' }, [applyBtn]));
   }
 
   async function _loadErrorLog(host) {

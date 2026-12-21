@@ -239,8 +239,13 @@
         const changes = { ...(patch || {}) };
         const revaluationDate = changes.date || BeeStore.dates.today();
         const revaluationReason = changes.revaluationReason || '';
+        // 'opening' = the old cost was recorded wrongly (→ opening equity
+        // 3030, IAS 8); 'value' (default) = a real change in the value of the
+        // goods on hand (→ 5030 in the P&L, IAS 2 write-down / its reversal).
+        const revaluationTreatment = changes.revaluationTreatment === 'opening' ? 'opening' : 'value';
         delete changes.date;
         delete changes.revaluationReason;
+        delete changes.revaluationTreatment;
         if (changes.priceMinor !== undefined && BeeStore.money.roundMinor(changes.priceMinor) <= 0) {
           throw BeeStore.errors.err('INVALID', 'سعر البيع مطلوب - أدخل سعراً أكبر من صفر');
         }
@@ -302,6 +307,7 @@
             journalEntryIds: [],
             createdAt: BeeStore.dates.now(),
           };
+          if (revaluationTreatment === 'opening') movement.pnlTreatment = 'equity';
           tx.put('stockMovements', movement);
           if (BeeStore.posting) {
             const entry = await BeeStore.posting.revaluation(

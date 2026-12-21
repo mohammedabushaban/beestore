@@ -14,7 +14,8 @@
   // returned transiently in `days` (never persisted) so an as-of date inside
   // the current month can be computed from that month's documents without
   // scanning the whole history.
-  const VERSION = 11;
+  // 12: expenses without a category are grouped as «مصاريف أخرى» (6095).
+  const VERSION = 12;
 
   const COLLECTIONS = [
     'accounts', 'sales', 'purchases', 'customerPayments', 'supplierPayments',
@@ -219,7 +220,7 @@
   // Expenses may spread one payment across months outside the document month,
   // so a contribution can create several month buckets.
   function addExpenseToMonths(out, expense) {
-    const key = expense.categoryName || 'أخرى';
+    const key = BeeStore.expenseCategoryLabel(expense.categoryName);
     const spread = (expense.allocation || {}).mode === 'spread';
     for (const share of spreadShares(expense)) {
       const target = ensureMonth(out, share.month);

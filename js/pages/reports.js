@@ -266,11 +266,10 @@
           el('tbody', {}, [
             pnlRow('صافي المبيعات', d.pnl.current.netSales, d.pnl.previous.netSales, d.pnl.lastYear.netSales, d.pnl.changePct.netSales),
             pnlRow('تكلفة البضاعة', d.pnl.current.cogs, d.pnl.previous.cogs, d.pnl.lastYear.cogs, null),
-            pnlRow('إجمالي المصاريف', d.pnl.current.expensesBeforeGains, d.pnl.previous.expensesBeforeGains, d.pnl.lastYear.expensesBeforeGains, null),
-            pnlRow('أرباح/فروقات (تُخصم من المصاريف)', d.pnl.current.gains, d.pnl.previous.gains, d.pnl.lastYear.gains, null),
-            pnlRow('صافي المصاريف التشغيلية', d.pnl.current.operatingExpenses, d.pnl.previous.operatingExpenses, d.pnl.lastYear.operatingExpenses, d.pnl.changePct.expenses),
-            pnlRow('  منها فروقات الصندوق (عجز − / زيادة +)', d.pnl.current.cashDifference, d.pnl.previous.cashDifference, d.pnl.lastYear.cashDifference, null),
+            pnlRow('إجمالي المصاريف التشغيلية', d.pnl.current.expensesBeforeGains, d.pnl.previous.expensesBeforeGains, d.pnl.lastYear.expensesBeforeGains, null),
             pnlRow('ربح المبيعات', d.pnl.current.salesProfit, d.pnl.previous.salesProfit, d.pnl.lastYear.salesProfit, null),
+            pnlRow('أرباح وفروقات لا تتعلق بالبيع (تُضاف)', d.pnl.current.gains, d.pnl.previous.gains, d.pnl.lastYear.gains, null),
+            pnlRow('  منها فروقات الصندوق (عجز − / زيادة +)', d.pnl.current.cashDifference, d.pnl.previous.cashDifference, d.pnl.lastYear.cashDifference, null),
             pnlRow('صافي الربح', d.pnl.current.netProfit, d.pnl.previous.netProfit, d.pnl.lastYear.netProfit, d.pnl.changePct.netProfit),
           ]),
         ])),
@@ -353,12 +352,59 @@
     return formatMoney(0);
   }
 
-  // Expenses are shown in parentheses, but a negative net expense is income
-  // (a surplus/gain), so parentheses would read as a double negative.
-  function _expenseText(v) {
-    const n = Number(v) || 0;
-    if (n < 0) return 'دخل ' + formatMoney(-n);
-    return '(' + formatMoney(n) + ')';
+  /**
+   * Income statement rows. Real operating expenses and «gains/differences
+   * not related to selling» (stock count surplus, cost revaluation gains,
+   * cash surplus, asset-sale gains) are shown in separate sections, so a
+   * stock increase can never read as a negative «expense» or «دخل» inside
+   * the expenses. The totals are the service's own figures:
+   * salesProfit = gross profit + other income − expensesBeforeGains,
+   * netProfit = salesProfit + gains.
+   */
+  function _pnlRows(d) {
+    const n = (v) => Number(v) || 0;
+    const row = (label, value, opts) => {
+      opts = opts || {};
+      if (!opts.always && !n(value)) return null;
+      const text = opts.raw !== undefined ? opts.raw : (opts.negative ? '(' + formatMoney(n(value)) + ')' : formatMoney(n(value)));
+      return el('tr', { class: opts.cls || '' }, [el('td', {}, label), el('td', {}, text)]);
+    };
+    const salaries = n(d.salaryExpense) + n(d.employerExpense) + n(d.endOfServiceExpense);
+    const assets = n(d.depreciationExpense) + n(d.assetSaleLoss);
+    const stockLoss = Math.max(n(d.stockLosses), 0);
+    const revalLoss = Math.max(n(d.stockRevaluation), 0);
+    const shortage = Math.max(-n(d.cashDifference), 0);
+    const expensesTotal = n(d.expensesBeforeGains);
+    // Everything else in the expenses (categories, card fees, bad debts…).
+    const other = expensesTotal - salaries - assets - stockLoss - revalLoss - shortage;
+    const stockGain = Math.max(-n(d.stockLosses), 0);
+    const revalGain = Math.max(-n(d.stockRevaluation), 0);
+    const surplus = Math.max(n(d.cashDifference), 0);
+    return [
+      row('صافي المبيعات', d.netSales, { always: true }),
+      row('تكلفة البضاعة المباعة', d.cogs, { always: true, negative: true }),
+      row('مجمل الربح', d.grossProfit, { always: true, cls: 'total-row' }),
+      row('هامش الربح', 1, { raw: d.margin + '%' }),
+      row('إيرادات أخرى (تقريب/زيادة مدفوعة)', d.otherIncome),
+      row('المصاريف التشغيلية', 0, { always: true, raw: '', cls: 'pnl-section' }),
+      row('مصاريف (حسب التصنيف)', other, { negative: true, cls: 'pnl-sub' }),
+      row('الرواتب وتكاليفها', salaries, { negative: true, cls: 'pnl-sub' }),
+      row('إهلاك وخسائر أصول', assets, { negative: true, cls: 'pnl-sub' }),
+      row('نقص/تالف مخزون', stockLoss, { negative: true, cls: 'pnl-sub' }),
+      row('خسارة تسوية تكلفة', revalLoss, { negative: true, cls: 'pnl-sub' }),
+      row('عجز الصندوق', shortage, { negative: true, cls: 'pnl-sub' }),
+      row('إجمالي المصاريف التشغيلية', expensesTotal, { always: true, negative: true, cls: 'total-row' }),
+      row('ربح المبيعات', d.salesProfit, { always: true, cls: 'total-row' }),
+      n(d.gains) ? row('أرباح وفروقات لا تتعلق بالبيع', 0, { always: true, raw: '', cls: 'pnl-section' }) : null,
+      row('زيادة مخزون (جرد/تسوية)', stockGain, { cls: 'pnl-sub' }),
+      row('ربح تسوية تكلفة', revalGain, { cls: 'pnl-sub' }),
+      row('زيادة الصندوق', surplus, { cls: 'pnl-sub' }),
+      row('أرباح بيع أصول', d.assetSaleGain, { cls: 'pnl-sub' }),
+      row('إجمالي الأرباح والفروقات (تُضاف)', d.gains, { cls: 'total-row' }),
+      row('صافي الربح', d.netProfit, { always: true, cls: 'total-row' }),
+      n(d.gains) ? el('tr', {}, [el('td', { colspan: '2', class: 'form-hint' },
+        'صافي الربح = ربح المبيعات + الأرباح والفروقات. إذا كانت «زيادة المخزون» بضاعة جديدة اشتريتها فسجّلها كفاتورة مشتريات، أو صنّفها «تصحيح رصيد افتتاحي»، حتى لا تُحسب ربحاً.')]) : null,
+    ];
   }
 
   // v2 §9.3 Profit ⇄ Cash reconciliation.
@@ -521,18 +567,7 @@
         el('p', {}, 'من ' + fromInput.value + ' إلى ' + toInput.value),
         el('table', { class: 'data-table' }, [
           el('tbody', {}, [
-            el('tr', {}, [el('td', {}, 'صافي المبيعات'), el('td', {}, formatMoney(d.netSales))]),
-            el('tr', {}, [el('td', {}, 'تكلفة البضاعة المباعة'), el('td', {}, '(' + formatMoney(d.cogs) + ')')]),
-            el('tr', { class: 'total-row' }, [el('td', {}, 'مجمل الربح'), el('td', {}, formatMoney(d.grossProfit))]),
-            el('tr', {}, [el('td', {}, 'هامش الربح'), el('td', {}, d.margin + '%')]),
-            el('tr', {}, [el('td', {}, 'إجمالي المصاريف (قبل الفروقات)'), el('td', {}, formatMoney(d.expensesBeforeGains))]),
-            el('tr', {}, [el('td', {}, 'أرباح/فروقات (تُضاف)'), el('td', {}, formatMoney(d.gains))]),
-            el('tr', {}, [el('td', {}, 'المصاريف التشغيلية (صافي)'), el('td', {}, _expenseText(d.operatingExpenses))]),
-            el('tr', {}, [el('td', {}, '  - الرواتب'), el('td', {}, _expenseText(d.salaryExpense))]),
-            el('tr', {}, [el('td', {}, '  - خسائر المخزون'), el('td', {}, _expenseText(d.stockLosses))]),
-            el('tr', {}, [el('td', {}, '  - فروقات الصندوق (عجز/زيادة)'), el('td', {}, _cashDiffText(d.cashDifference))]),
-            el('tr', { class: 'total-row' }, [el('td', {}, 'ربح المبيعات'), el('td', {}, formatMoney(d.salesProfit))]),
-            el('tr', { class: 'total-row' }, [el('td', {}, 'صافي الربح'), el('td', {}, formatMoney(d.netProfit))]),
+            ..._pnlRows(d),
           ]),
         ]),
       ]));

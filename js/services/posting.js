@@ -609,19 +609,22 @@
     async stockEquityReclass(tx, movement, valueChangeMinor, options) {
       const delta = round(valueChangeMinor);
       if (delta === 0) return null;
+      // A cost revaluation was posted to 5030, a count/adjustment to 5020.
+      const pnlKey = movement.type === 'revaluation' ? 'inventory_revaluation' : 'inventory_loss';
       return this.postParts(tx, {
         date: movement.date,
         sourceType: SOURCE.STOCK_EQUITY_RECLASS,
         sourceId: movement.id,
         event: EVENTS.STOCK_EQUITY_RECLASS,
-        description: 'تصنيف تسوية مخزون كرصيد افتتاحي ' + movement.date,
+        description: (movement.type === 'revaluation'
+          ? 'تصنيف تسوية تكلفة مخزون كرصيد افتتاحي ' : 'تصنيف تسوية مخزون كرصيد افتتاحي ') + movement.date,
         allowClosedDay: true,
         // This is a controlled repair that may touch a closed month; the
         // preview/confirm tool is the only caller.
         replay: true,
         parts: delta > 0
-          ? [{ key: 'inventory_loss', debit: delta }, { key: 'opening_equity', credit: delta }]
-          : [{ key: 'opening_equity', debit: -delta }, { key: 'inventory_loss', credit: -delta }],
+          ? [{ key: pnlKey, debit: delta }, { key: 'opening_equity', credit: delta }]
+          : [{ key: 'opening_equity', debit: -delta }, { key: pnlKey, credit: -delta }],
       });
     }
 
@@ -636,6 +639,22 @@
     async revaluation(tx, movement, valueChangeMinor, options) {
       const delta = round(valueChangeMinor);
       if (delta === 0) return null;
+      // A cost that was recorded wrongly from the start is an error in the
+      // opening balance (IAS 8), not a loss/gain of the day it was found.
+      if (movement && movement.pnlTreatment === 'equity') {
+        return this.postParts(tx, {
+          date: movement.date,
+          sourceType: SOURCE.REVALUATION,
+          sourceId: movement.id,
+          event: EVENTS.REVALUATION,
+          description: 'تصحيح تكلفة مخزون افتتاحي ' + movement.date,
+          allowClosedDay: true,
+          replay: options && options.replay,
+          parts: delta > 0
+            ? [{ key: 'inventory', debit: delta }, { key: 'opening_equity', credit: delta }]
+            : [{ key: 'opening_equity', debit: -delta }, { key: 'inventory', credit: -delta }],
+        });
+      }
       return this.postParts(tx, {
         date: movement.date,
         sourceType: SOURCE.REVALUATION,

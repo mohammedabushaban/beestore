@@ -836,6 +836,7 @@
   }
 
   BeeStore.pages = BeeStore.pages || {};
-  BeeStore.pages.purchases = { render };
+  // `openNew` lets other screens (e.g. a stock increase) start a purchase.
+  BeeStore.pages.purchases = { render, openNew: () => _addPurchase() };
   if (typeof module !== 'undefined') module.exports = { render };
 })(typeof window !== 'undefined' ? window : globalThis);

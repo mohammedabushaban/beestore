@@ -388,10 +388,12 @@
       ['تكلفة البضاعة المباعة', formatMoney(cur.cogs), formatMoney(prev.cogs), formatMoney(last.cogs)],
       ['مجمل الربح', formatMoney(cur.grossProfit), formatMoney(prev.grossProfit), formatMoney(last.grossProfit)],
       ['هامش الربح', String(cur.margin || 0) + '%', String(prev.margin || 0) + '%', String(last.margin || 0) + '%'],
-      ['المصاريف التشغيلية', formatMoney(cur.operatingExpenses), formatMoney(prev.operatingExpenses), formatMoney(last.operatingExpenses)],
-      ['الرواتب', formatMoney(cur.salaryExpense), formatMoney(prev.salaryExpense), formatMoney(last.salaryExpense)],
-      ['فروقات المخزون', formatMoney(cur.stockLosses), formatMoney(prev.stockLosses), formatMoney(last.stockLosses)],
-      ['فروقات الصندوق', formatMoney(cur.cashDifference), formatMoney(prev.cashDifference), formatMoney(last.cashDifference)],
+      ['المصاريف التشغيلية', formatMoney(cur.expensesBeforeGains), formatMoney(prev.expensesBeforeGains), formatMoney(last.expensesBeforeGains)],
+      ['  منها الرواتب', formatMoney(cur.salaryExpense), formatMoney(prev.salaryExpense), formatMoney(last.salaryExpense)],
+      ['ربح المبيعات', formatMoney(cur.salesProfit), formatMoney(prev.salesProfit), formatMoney(last.salesProfit)],
+      ['أرباح وفروقات لا تتعلق بالبيع', formatMoney(cur.gains), formatMoney(prev.gains), formatMoney(last.gains)],
+      ['  فروقات المخزون (خسارة + / زيادة −)', formatMoney(cur.stockLosses), formatMoney(prev.stockLosses), formatMoney(last.stockLosses)],
+      ['  فروقات الصندوق (عجز − / زيادة +)', formatMoney(cur.cashDifference), formatMoney(prev.cashDifference), formatMoney(last.cashDifference)],
       ['صافي الربح', formatMoney(cur.netProfit), formatMoney(prev.netProfit), formatMoney(last.netProfit)],
     ], [38, 22, 20, 20], ['صافي الربح', formatMoney(cur.netProfit), '', '']);
 
@@ -422,7 +424,7 @@
       .map(cat => [cat, formatMoney(review.expenses.byCategory[cat])]);
     if (!expRows.length) expRows.push(['لا توجد مصاريف مسجلة', formatMoney(0)]);
     table(['التصنيف', 'المبلغ'], expRows, [70, 30],
-      ['الإجمالي', formatMoney(cur.operatingExpenses)]);
+      ['إجمالي المصاريف التشغيلية', formatMoney(cur.expensesBeforeGains)]);
 
     section('حركة النقدية');
     const cf = review.cashflow || { opening: {}, inflows: {}, outflows: {}, closing: {} };

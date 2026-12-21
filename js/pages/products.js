@@ -421,24 +421,160 @@
     });
   }
 
+  // «فتح فاتورة مشتريات»: closes the dialogs and opens a new purchase invoice.
+  function _openPurchaseButton() {
+    return el('button', {
+      class: 'btn btn-sm btn-primary', type: 'button',
+      onclick: () => {
+        document.querySelectorAll('.dialog-overlay').forEach(o => o.remove());
+        if (BeeStore.router && BeeStore.router.navigate) BeeStore.router.navigate('/purchases');
+        setTimeout(() => {
+          const page = BeeStore.pages && BeeStore.pages.purchases;
+          if (page && page.openNew) page.openNew();
+        }, 300);
+      },
+    }, 'فتح فاتورة مشتريات');
+  }
+
+  /**
+   * Radio cards asking what a change means. Options depend on the sign of
+   * the change; the choice resets when the sign flips. Choosing 'purchase'
+   * shows a button that opens a purchase invoice instead of saving.
+   * @param {function(): number} getSign signed change (0 → nothing to ask)
+   * @param {{label: function(number): string, options: function(number): Array<[string,string,string]>, purchaseText: string}} spec
+   * @returns {{el: HTMLElement, choice: function(): (string|null), refresh: function()}}
+   */
+  function _meaningPicker(getSign, spec) {
+    const box = el('div', { class: 'form-group adjust-meaning' });
+    const name = 'adjust-meaning-' + Math.random().toString(36).slice(2, 8);
+    let current = null;
+    let lastSign = 0;
+    const option = (value, title, hint) => {
+      const radio = el('input', { type: 'radio', name, value, 'data-meaning': value });
+      radio.addEventListener('change', () => { current = value; render(); });
+      radio.checked = current === value;
+      return el('label', { class: 'adjust-option' + (current === value ? ' selected' : '') }, [
+        radio,
+        el('span', {}, [el('strong', {}, title), el('span', { class: 'form-hint' }, hint)]),
+      ]);
+    };
+    function render() {
+      const diff = getSign();
+      const sign = diff > 0 ? 1 : diff < 0 ? -1 : 0;
+      if (sign !== lastSign) { current = null; lastSign = sign; }
+      box.innerHTML = '';
+      if (!sign) return;
+      box.appendChild(el('label', { class: 'form-label' }, spec.label(sign) + ' *'));
+      for (const [value, title, hint] of spec.options(sign)) box.appendChild(option(value, title, hint));
+      if (current === 'purchase') {
+        box.appendChild(el('div', { class: 'alert alert-info' }, [
+          el('span', {}, spec.purchaseText + ' '),
+          _openPurchaseButton(),
+        ]));
+      }
+    }
+    render();
+    return { el: box, choice: () => current, refresh: render };
+  }
+
+  /**
+   * Asks what a stock change means before it is saved, so new goods never
+   * become profit by accident:
+   *  increase — new goods (→ purchase invoice), wrong opening quantity
+   *             (→ opening equity, no profit), or a real count surplus
+   *             (→ profit);
+   *  decrease — damaged/lost/count shortage (→ loss), or wrong opening
+   *             quantity (→ opening equity, no loss).
+   */
+  function _adjustmentMeaning(getDiff) {
+    return _meaningPicker(getDiff, {
+      label: (sign) => sign > 0 ? 'سبب الزيادة' : 'سبب النقص',
+      purchaseText: 'البضاعة الجديدة تُسجَّل من فاتورة مشتريات وليس بالتسوية.',
+      options: (sign) => sign > 0 ? [
+        ['purchase', 'بضاعة جديدة اشتريتها',
+          'تُسجَّل كفاتورة مشتريات (المخزون والمورد/الدفع) — لا تُحسب ربحاً.'],
+        ['opening', 'تصحيح كمية سُجّلت خطأ في البداية',
+          'تُضاف للرصيد الافتتاحي — لا ربح ولا خسارة.'],
+        ['count', 'زيادة وُجدت فعلاً في الجرد',
+          'قطع زائدة لم تكن مسجّلة — تُحسب «زيادة مخزون» في الأرباح والفروقات.'],
+      ] : [
+        ['count', 'تالف / مفقود / نقص في الجرد', 'يُحسب خسارة مخزون.'],
+        ['opening', 'تصحيح كمية سُجّلت خطأ في البداية', 'يُخصم من الرصيد الافتتاحي — لا خسارة.'],
+      ],
+    });
+  }
+
+  /**
+   * Asks what a manual cost change means (IAS 8 / IAS 2):
+   *  opening  — the old cost was recorded wrongly → opening equity, no P&L;
+   *  value    — the goods on hand really lost value (or a previous
+   *             write-down is reversed) → P&L «تسوية تكلفة»;
+   *  purchase — a new batch at a different price → purchase invoice, the
+   *             weighted average changes by itself.
+   * Nothing is asked when no stock is on hand (no value changes).
+   * @param {function(): number} getDelta new cost − old cost
+   * @param {function(): number} getQty quantity on hand
+   */
+  function _costMeaning(getDelta, getQty) {
+    return _meaningPicker(() => (getQty() > 0 ? getDelta() : 0), {
+      label: (sign) => (sign > 0 ? 'سبب رفع التكلفة' : 'سبب تخفيض التكلفة') +
+        ' (يغيّر قيمة ' + getQty() + ' قطعة في المخزون)',
+      purchaseText: 'الدفعة الجديدة تُسجَّل بفاتورة مشتريات بسعرها، والنظام يحسب متوسط التكلفة بنفسه — لا تغيّر التكلفة يدوياً.',
+      options: (sign) => [
+        ['opening', 'التكلفة القديمة كانت مسجّلة خطأ',
+          'تصحيح للرصيد الافتتاحي — لا ربح ولا خسارة في هذا اليوم.'],
+        ['purchase', 'اشتريت دفعة جديدة بسعر مختلف',
+          'تُسجَّل فاتورة مشتريات بدل تعديل التكلفة.'],
+        sign < 0
+          ? ['value', 'انخفضت قيمة البضاعة الموجودة فعلاً',
+            'نزل سعر بيعها أو صارت قديمة/تالفة — تُحسب خسارة «تسوية تكلفة» في المصاريف.']
+          : ['value', 'عكس تخفيض قيمة سابق',
+            'رجعت قيمة بضاعة خُفّضت سابقاً — تُحسب ربحاً في الأرباح والفروقات.'],
+      ],
+    });
+  }
+
+  // Cost change ready to save? Returns false while no meaning is chosen or
+  // when the user chose «new batch» (→ purchase invoice).
+  function _costMeaningReady(meaning, needed) {
+    if (!needed) return true;
+    const c = meaning.choice();
+    if (!c) { toast('اختر سبب تعديل التكلفة', 'error'); return false; }
+    if (c === 'purchase') { toast('سجّل الدفعة الجديدة من فاتورة مشتريات', 'error'); return false; }
+    return true;
+  }
+
+  const COST_REASON_TEXT = {
+    opening: 'تصحيح تكلفة سُجّلت خطأ',
+    value: 'تغير فعلي في قيمة البضاعة',
+  };
+
+  // Saves an adjustment once its meaning is chosen. Returns false when the
+  // user still has to choose, or chose «new goods» (→ purchase invoice).
+  function _meaningReady(meaning) {
+    const c = meaning.choice();
+    if (!c) { toast('اختر سبب التغيير في الكمية', 'error'); return false; }
+    if (c === 'purchase') { toast('سجّل البضاعة الجديدة من فاتورة مشتريات', 'error'); return false; }
+    return true;
+  }
+
   async function _editQuantity(variant) {
     const qtyInput = input('number', String(variant.quantity || 0), { min: -1000000, step: 1 });
-    const reasonSelect = select([
-      { value: 'تالف', label: 'تالف' },
-      { value: 'فقد', label: 'فقد' },
-      { value: 'زيادة', label: 'زيادة' },
-      { value: 'جرد', label: 'جرد' },
-      { value: 'تصحيح', label: 'تصحيح' },
-    ], 'تصحيح');
+    const current = Number(variant.quantity) || 0;
+    const meaning = _adjustmentMeaning(() => {
+      const target = Number(qtyInput.value);
+      return Number.isInteger(target) ? target - current : 0;
+    });
+    qtyInput.addEventListener('input', meaning.refresh);
     const dateInput = input('date', BeeStore.dates.today());
     const noteInput = input('text', '', { placeholder: 'ملاحظة اختيارية' });
     const { overlay } = BeeStore.dialogs.openDialog(
       'تعديل الكمية: ' + [variant.itemCode, variant.size, variant.color].filter(Boolean).join(' '),
       [
         formField('الكمية الفعلية الجديدة', qtyInput, true,
-          'الكمية الحالية: ' + String(variant.quantity || 0) +
+          'الكمية الحالية: ' + String(current) +
           ' — سيُنشأ حركة تسوية بالفرق'),
-        formField('سبب التسوية', reasonSelect, true),
+        meaning.el,
         formField('التاريخ', dateInput, true),
         formField('ملاحظة', noteInput),
         el('button', {
@@ -449,12 +585,16 @@
               toast('أدخل كمية صحيحة غير سالبة', 'error');
               return;
             }
-            const diff = target - (Number(variant.quantity) || 0);
+            const diff = target - current;
             if (diff === 0) { toast('الكمية لم تتغير'); overlay.remove(); return; }
+            if (!_meaningReady(meaning)) return;
+            const treatment = meaning.choice();
+            const reason = treatment === 'opening' ? 'تصحيح رصيد افتتاحي'
+              : (diff > 0 ? 'زيادة جرد' : 'نقص/تالف');
             const res = await BeeStore.api.stock.adjust(
-              variant.id, diff, reasonSelect.value,
+              variant.id, diff, reason,
               dateInput.value || BeeStore.dates.today(),
-              noteInput.value.trim() || reasonSelect.value);
+              noteInput.value.trim() || reason, { treatment });
             if (res.ok) {
               toast('تم تعديل الكمية');
               overlay.remove();
@@ -607,9 +747,12 @@
       const priceInput = input('number', (v.priceMinor / 100).toFixed(2));
       const thresholdInput = input('number', v.lowStockThreshold != null ? String(v.lowStockThreshold) : '');
       const barcodeInput = input('text', v.barcode || '');
-      const reasonInput = input('text', '', {
-        placeholder: 'سبب تعديل التكلفة (مطلوب عند تغييرها)',
-      });
+      const reasonInput = input('text', '', { placeholder: 'ملاحظة اختيارية' });
+      const onHand = Number(v.quantity) || 0;
+      const costMeaning = _costMeaning(
+        () => BeeStore.money.fromMajor(costInput.value) - (Number(v.costMinor) || 0),
+        () => onHand);
+      costInput.addEventListener('input', costMeaning.refresh);
       let overlayRef = null;
       const barcodeScanBtn = BeeStore.scanner.scanButton(async (code) => {
         const check = await _checkBarcodeAvailable(code, id, () => {
@@ -623,8 +766,9 @@
         formField('المقاس', sizeInput),
         formField('اللون', colorInput),
         formField('التكلفة', costInput),
-        formField('سبب تعديل التكلفة', reasonInput, false,
-          'مطلوب عند تغيير التكلفة — يُنشئ حركة إعادة تقييم للمخزون'),
+        costMeaning.el,
+        formField('ملاحظة تعديل التكلفة', reasonInput, false,
+          'تغيير التكلفة يُنشئ حركة إعادة تقييم للمخزون الموجود'),
         formField('السعر', priceInput),
         formField('حد التنبيه', thresholdInput),
         formField('الباركود', barcodeInput, false, null, barcodeScanBtn),
@@ -638,10 +782,7 @@
             }
             const newCost = BeeStore.money.fromMajor(costInput.value);
             const costChanged = newCost !== (Number(v.costMinor) || 0);
-            if (costChanged && !reasonInput.value.trim()) {
-              toast('سبب تعديل التكلفة مطلوب', 'error');
-              return;
-            }
+            if (costChanged && !_costMeaningReady(costMeaning, onHand > 0)) return;
             const patch = {
               itemCode: codeInput.value.trim(),
               size: sizeInput.value.trim(),
@@ -651,7 +792,11 @@
               lowStockThreshold: thresholdInput.value ? Number(thresholdInput.value) : null,
               barcode,
             };
-            if (costChanged) patch.revaluationReason = reasonInput.value.trim();
+            if (costChanged) {
+              const treatment = costMeaning.choice() || 'value';
+              patch.revaluationTreatment = treatment;
+              patch.revaluationReason = reasonInput.value.trim() || COST_REASON_TEXT[treatment];
+            }
             const res2 = await BeeStore.api.variants.update(id, patch);
             if (res2.ok) { toast('تم التحديث'); overlay.remove(); render(document.getElementById('page-content')); }
             else toast(res2.error.message, 'error');
@@ -936,9 +1081,13 @@
     const priceInput = input('number', ((Number(priceValue) || 0) / 100).toFixed(2));
     const costInput = input('number',
       ((Number(defaultVariant ? defaultVariant.costMinor : p.defaultCostMinor) || 0) / 100).toFixed(2));
-    const reasonInput = input('text', '', {
-      placeholder: 'سبب تعديل التكلفة (مطلوب عند تغييرها)',
-    });
+    const reasonInput = input('text', '', { placeholder: 'ملاحظة اختيارية' });
+    const onHand = defaultVariant ? (Number(defaultVariant.quantity) || 0) : 0;
+    const costMeaning = _costMeaning(
+      () => (defaultVariant
+        ? BeeStore.money.fromMajor(costInput.value) - (Number(defaultVariant.costMinor) || 0) : 0),
+      () => onHand);
+    costInput.addEventListener('input', costMeaning.refresh);
     const activeCheck = BeeStore.dialogs.checkbox('نشط', p.active !== false);
     const activeToggle = activeCheck.querySelector('input');
     const stockHint = p.hasVariants
@@ -954,8 +1103,9 @@
       formField('الوحدة', unitInput),
       stockHint || formField('التكلفة', costInput),
       stockHint || formField('السعر', priceInput),
-      stockHint || formField('سبب تعديل التكلفة', reasonInput,
-        false, 'مطلوب فقط عند تغيير التكلفة — يُنشئ حركة إعادة تقييم'),
+      stockHint || costMeaning.el,
+      stockHint || formField('ملاحظة تعديل التكلفة', reasonInput,
+        false, 'تغيير التكلفة يُنشئ حركة إعادة تقييم للمخزون الموجود'),
       formField('حد تنبيه المخزون', thresholdInput),
       formField('ملاحظات', notesInput),
       activeCheck,
@@ -984,10 +1134,7 @@
               return;
             }
             if (newCost !== (Number(defaultVariant.costMinor) || 0) &&
-              !reasonInput.value.trim()) {
-              toast('سبب تعديل التكلفة مطلوب', 'error');
-              return;
-            }
+              !_costMeaningReady(costMeaning, onHand > 0)) return;
             patch.defaultCostMinor = newCost;
             patch.defaultPriceMinor = newPrice;
           }
@@ -998,7 +1145,9 @@
             const variantPatch = { priceMinor: newPrice };
             if (newCost !== (Number(defaultVariant.costMinor) || 0)) {
               variantPatch.costMinor = newCost;
-              variantPatch.revaluationReason = reasonInput.value.trim();
+              const treatment = costMeaning.choice() || 'value';
+              variantPatch.revaluationTreatment = treatment;
+              variantPatch.revaluationReason = reasonInput.value.trim() || COST_REASON_TEXT[treatment];
             }
             const variantRes = await BeeStore.api.variants.update(defaultVariant.id, variantPatch);
             if (!variantRes.ok) { toast(variantRes.error.message, 'error'); return; }
@@ -1021,19 +1170,26 @@
 
   function _adjustStock(variantId) {
     const qtyInput = input('number', '', { placeholder: 'التغيير (+/-)' });
-    const reasonInput = input('text', '', { placeholder: 'السبب' });
+    const reasonInput = input('text', '', { placeholder: 'ملاحظة' });
     const dateInput = input('date', BeeStore.dates.today());
+    const meaning = _adjustmentMeaning(() => Number(qtyInput.value) || 0);
+    qtyInput.addEventListener('input', meaning.refresh);
 
     const { overlay } = BeeStore.dialogs.openDialog('تسوية مخزون', [
       formField('التاريخ', dateInput, true),
       formField('التغيير في الكمية', qtyInput, true),
-      formField('السبب', reasonInput),
+      meaning.el,
+      formField('ملاحظة', reasonInput),
       el('button', {
         class: 'btn btn-primary',
         onclick: async () => {
           const qty = Number(qtyInput.value);
-          if (!qty) { toast('أدخل كمية صحيحة', 'error'); return; }
-          const res = await BeeStore.api.stock.adjust(variantId, qty, reasonInput.value.trim(), dateInput.value || BeeStore.dates.today());
+          if (!qty || !Number.isInteger(qty)) { toast('أدخل كمية صحيحة', 'error'); return; }
+          if (!_meaningReady(meaning)) return;
+          const treatment = meaning.choice();
+          const reason = treatment === 'opening' ? 'تصحيح رصيد افتتاحي' : (qty > 0 ? 'زيادة جرد' : 'نقص/تالف');
+          const res = await BeeStore.api.stock.adjust(variantId, qty, reason,
+            dateInput.value || BeeStore.dates.today(), reasonInput.value.trim() || reason, { treatment });
           if (res.ok) { toast('تم التسوية'); overlay.remove(); }
           else toast(res.error.message, 'error');
         },

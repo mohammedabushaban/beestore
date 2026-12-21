@@ -3,9 +3,9 @@
 ## Active Task
 None. v5 §13 build order A1–A6 is complete; remaining work is the v4 milestones below.
 
-## Current state (verified 2026-12-11)
-- App `3.6.0-lite`, `schemaVersion` 11, `dbVersion` 10, summary `VERSION` 11
-  (payment-method clearing balances).
+## Current state (verified 2026-12-21)
+- App `3.6.0-lite`, `schemaVersion` 11, `dbVersion` 10, summary `VERSION` 12
+  (12 = uncategorised expenses grouped as «مصاريف أخرى» like account 6095).
 - Purchase invoices now search **products** by name/item code/barcode (not a
   flat size/colour variant list), load the chosen product's variants, prefill
   cost from the variant, and offer inline Quick Add. A product created there is
@@ -65,10 +65,19 @@ None. v5 §13 build order A1–A6 is complete; remaining work is the v4 mileston
   `allocateDaily`, `expenses.dayShares` + `dayAllocation`, `reports.dayProfit`
   («ربح اليوم (تقدير إداري)» on Day Report, dashboard, days table); setting
   `dayViewAllocation.salaries` ('daily' | 'none'). Cash and month P&L unchanged.
-- Node suite: 50 test files / 330 tests pass
+- Stock gains split from expenses (2026-12-20): income statement shows real
+  operating expenses → «ربح المبيعات» → «أرباح وفروقات لا تتعلق بالبيع» →
+  net profit (also month review + PDF). Quantity edits/adjustments must say
+  what the change means (`stock.adjust(..., {treatment:'opening'|'count'})`;
+  «بضاعة جديدة» sends the user to a purchase invoice).
+- Cost edits ask why (2026-12-21): `variants.update(..., {revaluationTreatment:
+  'opening'|'value'})` (wrong old cost → 3030, IAS 8; real fall in value →
+  5030, IAS 2; new batch → purchase invoice). Settings → الصيانة «تصنيف
+  تعديلات التكلفة السابقة» moves chosen past revaluations 5030 → 3030.
+- Node suite: 53 test files / 334 tests pass
   (`node --test --test-concurrency=1 tests/*.js`).
 - Browser suites: `tests/smoke.html`, `idb-lazy.html`, `ui-*.html` (including
-  `ui-purchases.html` 7/7, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5); offline
+  `ui-purchases.html` 7/7, `ui-audit-tools.html` 5/5, `ui-invoices.html` 7/7, `ui-statements.html` 5/5, `ui-stock-adjust.html` 8/8); offline
   verifier `tests/verify-offline.py` (needs `chromedriver --port=9515` and
   `/tmp/opencode/` for its screenshot). `ui-days`, `ui-settlements`,
   `ui-unpaid-expenses` and `idb-lazy` use an iframe/IndexedDB and must be

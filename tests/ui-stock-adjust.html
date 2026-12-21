@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="stylesheet" href="../css/app.css">
+  <meta charset="UTF-8">
+  <title>BeeStore Stock Adjustment & P&L UI Tests</title>
+  <style>
+    body { font-family: monospace; padding: 16px; }
+    .pass { color: #15803d; }
+    .fail { color: #b91c1c; white-space: pre-wrap; }
+    #test-page { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>BeeStore Stock Adjustment & P&L UI Tests</h1>
+  <p>سؤال معنى تغيير الكمية عند التسوية، وفصل أرباح المخزون عن المصاريف في قائمة الدخل.</p>
+  <div id="results"></div>
+  <div id="test-page"></div>
+  <div id="page-content" hidden></div>
+
+  <script src="../js/core/namespace.js"></script>
+  <script src="../js/core/config.js"></script>
+  <script src="../js/core/money.js"></script>
+  <script src="../js/core/dates.js"></script>
+  <script src="../js/core/ids.js"></script>
+  <script src="../js/core/validate.js"></script>
+  <script src="../js/core/errors.js"></script>
+  <script src="../js/core/chartSeed.js"></script>
+  <script src="../js/storage/repository.js"></script>
+  <script src="../js/storage/summary.js"></script>
+  <script src="../js/storage/memoryRepository.js"></script>
+  <script src="../js/services/settings.js"></script>
+  <script src="../js/services/audit.js"></script>
+  <script src="../js/services/accounts.js"></script>
+  <script src="../js/services/chartOfAccounts.js"></script>
+  <script src="../js/services/categories.js"></script>
+  <script src="../js/services/products.js"></script>
+  <script src="../js/services/variants.js"></script>
+  <script src="../js/services/stock.js"></script>
+  <script src="../js/services/sales.js"></script>
+  <script src="../js/services/customers.js"></script>
+  <script src="../js/services/returns.js"></script>
+  <script src="../js/services/purchases.js"></script>
+  <script src="../js/services/purchaseReturns.js"></script>
+  <script src="../js/services/suppliers.js"></script>
+  <script src="../js/services/expenses.js"></script>
+  <script src="../js/services/payroll.js"></script>
+  <script src="../js/services/employees.js"></script>
+  <script src="../js/services/transactions.js"></script>
+  <script src="../js/services/periods.js"></script>
+  <script src="../js/services/journal.js"></script>
+  <script src="../js/services/posting.js"></script>
+  <script src="../js/services/journalIntegrity.js"></script>
+  <script src="../js/services/yearEnd.js"></script>
+  <script src="../js/services/auditReview.js"></script>
+  <script src="../js/services/dailyClosing.js"></script>
+  <script src="../js/services/reports.js"></script>
+  <script src="../js/services/dashboard.js"></script>
+  <script src="../js/services/backup.js"></script>
+  <script src="../js/services/maintenance.js"></script>
+  <script src="../js/services/scan.js"></script>
+  <script src="../js/services/csv.js"></script>
+  <script src="../js/api/api.js"></script>
+  <script src="../js/ui/components.js"></script>
+  <script src="../js/ui/dialogs.js"></script>
+  <script src="../js/ui/journalView.js"></script>
+  <script src="../js/ui/scanner.js"></script>
+  <script src="../js/ui/period.js"></script>
+  <script src="../js/ui/statementView.js"></script>
+  <script src="../js/ui/itemCard.js"></script>
+  <script src="../js/pages/products.js"></script>
+  <script src="../js/pages/reports.js"></script>
+  <script src="../js/pages/settings.js"></script>
+  <script>
+    const results = document.getElementById('results');
+    const state = { passed: 0, failed: 0, tests: [] };
+    const pageErrors = [];
+
+    function report(ok, name, detail) {
+      state.tests.push({ name, ok, detail: detail || '' });
+      const div = document.createElement('div');
+      div.className = ok ? 'pass' : 'fail';
+      div.textContent = (ok ? '✓ ' : '✗ ') + name + (detail ? ': ' + detail : '');
+      results.appendChild(div);
+      if (ok) state.passed++; else state.failed++;
+      window.__testResults = state;
+    }
+
+    async function test(name, fn) {
+      try {
+        const detail = await fn();
+        report(true, name, detail ? String(detail) : '');
+      } catch (e) {
+        report(false, name, (e && e.message) || String(e));
+      }
+    }
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    async function waitFor(fn, label, timeout) {
+      const deadline = Date.now() + (timeout || 6000);
+      let last = null;
+      while (Date.now() < deadline) {
+        try {
+          const value = await fn();
+          if (value) return value;
+        } catch (e) { last = e; }
+        await wait(40);
+      }
+      throw new Error('انتهت المهلة: ' + label + (last ? ' — ' + last.message : ''));
+    }
+
+    function buttonByText(root, text) {
+      return Array.from(root.querySelectorAll('button'))
+        .find(b => (b.textContent || '').trim() === text) || null;
+    }
+
+    function newContainer() {
+      const container = document.createElement('div');
+      document.getElementById('test-page').appendChild(container);
+      return container;
+    }
+
+    let env;
+
+    async function boot() {
+      window.addEventListener('error', e => pageErrors.push('error: ' + (e.message || '')));
+      window.addEventListener('unhandledrejection', e => {
+        pageErrors.push('rejection: ' + ((e.reason && e.reason.message) || String(e.reason)));
+      });
+      const BeeStore = window.BeeStore;
+      const repo = new BeeStore.MemoryRepository();
+      await repo.open();
+      const api = new BeeStore.Api(repo);
+      BeeStore.repo = repo;
+      BeeStore.api = api;
+      localStorage.clear();
+      const today = BeeStore.dates.today();
+      const start = BeeStore.dates.startOfMonth();
+      assert((await api.settings.save({ systemStartDate: start, blockFutureDates: true })).ok, 'settings');
+      await BeeStore.settings.ensureDefaults();
+      await BeeStore.chart.ensureSeeded();
+      const hoodie = (await api.products.quickAdd({ name: 'هودي التسوية', barcode: '6281000000031', costMinor: 1000, priceMinor: 2500, openingQuantity: 10, date: start })).data;
+      return { BeeStore, api, repo, hoodie, today };
+    }
+
+    const textOf = (node) => (node && node.textContent) || '';
+    const adjustments = async (repo, variantId) =>
+      (await repo.list('stockMovements')).filter(m => m.variantId === variantId && m.type !== 'opening' && m.type !== 'initial' && !m.saleId);
+
+    async function openQtyDialog(BeeStore, container) {
+      await BeeStore.pages.products.render(container);
+      const btn = await waitFor(() => buttonByText(container, 'تعديل الكمية'), 'زر تعديل الكمية');
+      btn.click();
+      return waitFor(() => document.querySelector('.dialog-overlay'), 'نافذة تعديل الكمية');
+    }
+
+    function setQty(overlay, value) {
+      const qty = overlay.querySelector('input[type=number]');
+      qty.value = String(value);
+      qty.dispatchEvent(new Event('input'));
+    }
+
+    function choose(overlay, value) {
+      const radio = overlay.querySelector('input[data-meaning=' + value + ']');
+      assert(radio, 'خيار ' + value);
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change'));
+    }
+
+    (async function run() {
+      try {
+        env = await boot();
+        const { BeeStore, repo, hoodie } = env;
+        const vid = hoodie.variant.id;
+        const before = (await adjustments(repo, vid)).length;
+
+        await test('an increase asks: new purchase / opening correction / count surplus', async () => {
+          const overlay = await openQtyDialog(BeeStore, newContainer());
+          assert(!overlay.querySelector('.adjust-meaning input'), 'لا خيارات قبل تغيير الكمية');
+          setQty(overlay, 15);
+          const values = Array.from(overlay.querySelectorAll('input[data-meaning]')).map(r => r.value).join(',');
+          assert(values === 'purchase,opening,count', values);
+          buttonByText(overlay, 'حفظ').click();
+          await wait(120);
+          assert((await adjustments(repo, vid)).length === before, 'لا حفظ بدون اختيار');
+          choose(overlay, 'purchase');
+          assert(buttonByText(overlay, 'فتح فاتورة مشتريات'), 'زر فاتورة المشتريات');
+          buttonByText(overlay, 'حفظ').click();
+          await wait(120);
+          assert((await adjustments(repo, vid)).length === before, '«بضاعة جديدة» لا تُحفظ كتسوية');
+          overlay.remove();
+        });
+
+        await test('«تصحيح رصيد افتتاحي» saves an equity movement (no P&L)', async () => {
+          const overlay = await openQtyDialog(BeeStore, newContainer());
+          setQty(overlay, 15);
+          choose(overlay, 'opening');
+          assert(overlay.querySelector('.adjust-option.selected'), 'البطاقة المختارة مميّزة');
+          buttonByText(overlay, 'حفظ').click();
+          await waitFor(() => !document.body.contains(overlay), 'إغلاق النافذة');
+          const moves = await adjustments(repo, vid);
+          const m = moves.find(x => x.qtyChange === 5);
+          assert(m && m.pnlTreatment === 'equity', JSON.stringify(m));
+        });
+
+        await test('a decrease offers count loss / opening correction; count stays in P&L', async () => {
+          const overlay = await openQtyDialog(BeeStore, newContainer());
+          setQty(overlay, 14);
+          const values = Array.from(overlay.querySelectorAll('input[data-meaning]')).map(r => r.value).join(',');
+          assert(values === 'count,opening', values);
+          setQty(overlay, 17);
+          assert(!overlay.querySelector('input[data-meaning]:checked'), 'الاختيار يُمسح عند تغيّر الاتجاه');
+          choose(overlay, 'count');
+          buttonByText(overlay, 'حفظ').click();
+          await waitFor(() => !document.body.contains(overlay), 'إغلاق النافذة');
+          const m = (await adjustments(repo, vid)).find(x => x.qtyChange === 2);
+          assert(m && !m.pnlTreatment, JSON.stringify(m));
+        });
+
+        await test('income statement: stock gain is a separate section, never «دخل» inside expenses', async () => {
+          const container = newContainer();
+          await BeeStore.pages.reports.render(container);
+          const tab = await waitFor(() => Array.from(container.querySelectorAll('button.tab')).find(b => textOf(b) === 'قائمة الدخل'), 'تبويب قائمة الدخل');
+          tab.click();
+          const load = await waitFor(() => buttonByText(container, 'عرض'), 'زر عرض');
+          load.click();
+          const card = await waitFor(() => container.querySelector('#pnl-result table'), 'جدول قائمة الدخل');
+          const text = textOf(card);
+          assert(text.indexOf('دخل ') < 0, 'لا «دخل» داخل المصاريف');
+          assert(text.indexOf('المصاريف التشغيلية (صافي)') < 0, 'لا سطر صافي المصاريف');
+          assert(text.indexOf('ربح المبيعات') >= 0, 'ربح المبيعات');
+          assert(text.indexOf('أرباح وفروقات لا تتعلق بالبيع') >= 0, 'قسم الأرباح والفروقات');
+          const rows = Array.from(card.querySelectorAll('tr')).map(r => Array.from(r.cells).map(textOf));
+          const gain = rows.find(r => r[0] === 'زيادة مخزون (جرد/تسوية)');
+          assert(gain && gain[1].indexOf('20') >= 0, 'زيادة المخزون 20 فقط (التصحيح الافتتاحي ليس ربحاً): ' + JSON.stringify(gain));
+          const net = rows.find(r => r[0] === 'صافي الربح');
+          assert(net && net[1].indexOf('20') >= 0, JSON.stringify(net));
+          const order = rows.map(r => r[0]);
+          assert(order.indexOf('ربح المبيعات') < order.indexOf('أرباح وفروقات لا تتعلق بالبيع') &&
+            order.indexOf('أرباح وفروقات لا تتعلق بالبيع') < order.indexOf('صافي الربح'), order.join('|'));
+        });
+
+        const revals = async () => (await repo.list('stockMovements')).filter(m => m.type === 'revaluation' && m.variantId === vid);
+
+        async function openProductEdit() {
+          const container = newContainer();
+          await BeeStore.pages.products.render(container);
+          const btn = await waitFor(() => buttonByText(container, 'تعديل'), 'زر تعديل المنتج');
+          btn.click();
+          return waitFor(() => Array.from(document.querySelectorAll('.dialog-overlay')).pop(), 'نافذة تعديل المنتج');
+        }
+        function costInputOf(overlay) {
+          const label = Array.from(overlay.querySelectorAll('label')).find(l => textOf(l).trim() === 'التكلفة');
+          return label.parentElement.querySelector('input');
+        }
+
+        await test('a cost change asks: wrong old cost / new batch / real fall in value', async () => {
+          const overlay = await openProductEdit();
+          assert(!overlay.querySelector('input[data-meaning]'), 'لا سؤال قبل تغيير التكلفة');
+          const cost = costInputOf(overlay);
+          cost.value = '8.00';
+          cost.dispatchEvent(new Event('input'));
+          const values = Array.from(overlay.querySelectorAll('input[data-meaning]')).map(r => r.value).join(',');
+          assert(values === 'opening,purchase,value', values);
+          assert(textOf(overlay).indexOf('انخفضت قيمة البضاعة الموجودة فعلاً') >= 0, 'خيار الانخفاض الفعلي');
+          buttonByText(overlay, 'حفظ').click();
+          await wait(150);
+          assert((await revals()).length === 0, 'لا حفظ بدون اختيار');
+          choose(overlay, 'purchase');
+          assert(buttonByText(overlay, 'فتح فاتورة مشتريات'), 'زر فاتورة المشتريات');
+          buttonByText(overlay, 'حفظ').click();
+          await wait(150);
+          assert((await revals()).length === 0, '«دفعة جديدة» لا تُحفظ كتعديل تكلفة');
+          choose(overlay, 'opening');
+          buttonByText(overlay, 'حفظ').click();
+          await waitFor(() => !document.body.contains(overlay), 'إغلاق النافذة');
+          const list = await revals();
+          assert(list.length === 1 && list[0].pnlTreatment === 'equity', JSON.stringify(list));
+        });
+
+        await test('«انخفضت قيمة البضاعة فعلاً» stays in the P&L (5030)', async () => {
+          const overlay = await openProductEdit();
+          const cost = costInputOf(overlay);
+          cost.value = '7.00';
+          cost.dispatchEvent(new Event('input'));
+          choose(overlay, 'value');
+          buttonByText(overlay, 'حفظ').click();
+          await waitFor(() => !document.body.contains(overlay), 'إغلاق النافذة');
+          const list = await revals();
+          const last = list.find(m => !m.pnlTreatment);
+          assert(list.length === 2 && last, JSON.stringify(list));
+        });
+
+        await test('settings: past cost changes can be chosen and moved to opening equity', async () => {
+          const container = newContainer();
+          await BeeStore.pages.settings.render(container);
+          const tab = await waitFor(() => Array.from(container.querySelectorAll('button.tab')).find(b => textOf(b) === 'الصيانة'), 'تبويب الصيانة');
+          tab.click();
+          const show = await waitFor(() => buttonByText(container, 'عرض تعديلات التكلفة'), 'زر عرض تعديلات التكلفة');
+          show.click();
+          const box = await waitFor(() => container.querySelector('#revaluation-equity-reclass input[data-movement]'), 'قائمة التعديلات');
+          const host = container.querySelector('#revaluation-equity-reclass');
+          assert(host.querySelectorAll('input[data-movement]').length === 1, 'التعديل المصنّف سابقاً لا يظهر');
+          assert(textOf(host).indexOf('سبق تصنيف 1') >= 0, 'عدد المصنّف سابقاً');
+          const apply = buttonByText(host, 'تصنيف المحدد كرصيد افتتاحي');
+          assert(apply.disabled, 'الزر معطّل بلا اختيار');
+          box.checked = true;
+          box.dispatchEvent(new Event('change'));
+          assert(!apply.disabled, 'الزر مفعّل بعد الاختيار');
+          apply.click();
+          const confirmBtn = await waitFor(() => {
+            const o = Array.from(document.querySelectorAll('.dialog-overlay')).pop();
+            return o && buttonByText(o, 'تأكيد');
+          }, 'تأكيد');
+          confirmBtn.click();
+          await waitFor(() => textOf(host).indexOf('سبق تصنيف 2') >= 0, 'بعد التصنيف');
+          const list = await revals();
+          assert(list.every(m => m.pnlTreatment === 'equity'), JSON.stringify(list));
+          const integrity = await env.api.maintenance.journalIntegrity();
+          assert(integrity.ok && integrity.data.errors.length === 0, JSON.stringify(integrity.data && integrity.data.errors));
+        });
+
+        await test('no page errors', async () => {
+          assert(pageErrors.length === 0, pageErrors.join(' | '));
+        });
+      } catch (e) {
+        report(false, 'boot', (e && e.message) || String(e));
+      }
+      window.__testsDone = true;
+    })();
+  </script>
+</body>
+</html>

@@ -186,22 +186,30 @@
     // Actions.
     const actions = el('div', { class: 'dialog-actions no-print' });
     if (!check.closed) {
-      if (warnings.length > 0) {
-        const ackBox = el('input', { type: 'checkbox', id: 'ack-warnings' });
-        ackBox.checked = state.ack;
-        ackBox.onchange = () => { state.ack = ackBox.checked; };
-        actions.appendChild(el('label', { for: 'ack-warnings', style: 'display:flex;gap:8px;align-items:center;' }, [
-          ackBox, document.createTextNode('اطّلعت على التحذيرات وأريد الإقفال رغم ذلك'),
-        ]));
-      }
-      const canClose = blockers.length === 0 && (warnings.length === 0 || state.ack);
       const closeBtn = el('button', {
         class: 'btn btn-primary',
         title: blockers.length ? blockers.map(b => b.text).join('؛ ') : '',
         onclick: () => _closeMonth(m),
       }, 'إقفال الشهر');
+      // The button must follow the checkbox live (it was computed once, so
+      // ticking «اطّلعت على التحذيرات» never enabled it).
+      const updateClose = () => {
+        closeBtn.disabled = !(blockers.length === 0 && (warnings.length === 0 || state.ack));
+      };
+      if (blockers.length > 0) {
+        actions.appendChild(el('p', { class: 'alert alert-danger', style: 'width:100%' },
+          '⛔ لا يمكن الإقفال: ' + blockers.map(b => b.text).join('؛ ')));
+      }
+      if (warnings.length > 0) {
+        const ackBox = el('input', { type: 'checkbox', id: 'ack-warnings' });
+        ackBox.checked = state.ack;
+        ackBox.onchange = () => { state.ack = ackBox.checked; updateClose(); };
+        actions.appendChild(el('label', { for: 'ack-warnings', style: 'display:flex;gap:8px;align-items:center;' }, [
+          ackBox, document.createTextNode('اطّلعت على التحذيرات وأريد الإقفال رغم ذلك'),
+        ]));
+      }
       // NOTE: el() sets every attr verbatim, so toggle the property instead.
-      if (!canClose) closeBtn.disabled = true;
+      updateClose();
       actions.appendChild(closeBtn);
     } else if (m === latestClosed) {
       actions.appendChild(el('button', {

@@ -309,7 +309,8 @@ test('L4 day lock blocks cash postings, allows unpaid purchase/stock, reopens la
     assert.strictEqual((await api.repo.list('dailyClosings',
       c => c.date === '2026-11-06')).length, 1);
 
-    // Month lock overrides day reopen.
+    // Month lock overrides day reopen (a month can be closed once it ended).
+    BeeStore.dates.setClock(() => '2026-12-01');
     const monthClose = await api.periods.close('2026-11');
     assert.strictEqual(monthClose.ok, true, monthClose.ok ? '' : monthClose.error.message);
     const locked = await api.dailyClosings.reopen('2026-11-06');

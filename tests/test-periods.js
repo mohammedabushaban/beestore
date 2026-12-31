@@ -218,3 +218,38 @@ test('V2 monthsWithData lists months with docs, sorted', async () => {
     BeeStore.dates.resetClock();
   }
 });
+
+// A running month cannot be closed: closing locks every date in it, so the
+// rest of its sales and daily closings would be refused. On the last day it
+// may be closed, with a warning; open days are listed by date.
+test('month close: not before it ends; last-day and open-days warnings name the dates', async () => {
+  const api = await freshApi();
+  try {
+    BeeStore.dates.setClock(() => '2026-08-20');
+    const v = await makeStock(api, 10, 2000, 3500);
+    await api.sales.create({
+      date: '2026-08-10',
+      lines: [{ variantId: v.id, qty: 1, unitPriceMinor: 3500 }],
+      payments: [{ method: 'cash', accountId: (await makeCash(api)).id, amountMinor: 3500 }],
+    });
+    let check = (await api.periods.checklist('2026-08')).data;
+    const notEnded = check.items.find(i => i.level === 'blocker' && !i.ok);
+    assert.ok(notEnded && notEnded.text.indexOf('الشهر لم ينتهِ بعد') === 0, JSON.stringify(check.items));
+    const refused = await api.periods.close('2026-08');
+    assert.strictEqual(refused.ok, false);
+    assert.strictEqual(refused.error.code, 'CONFLICT');
+
+    BeeStore.dates.setClock(() => '2026-08-31');
+    check = (await api.periods.checklist('2026-08')).data;
+    assert.deepStrictEqual(check.items.filter(i => i.level === 'blocker' && !i.ok).map(i => i.text), []);
+    const lastDay = check.items.find(i => i.level === 'warning' && !i.ok && i.text.indexOf('آخر يوم في الشهر') >= 0);
+    assert.ok(lastDay, 'last-day warning');
+    const openDays = check.items.find(i => i.level === 'warning' && !i.ok && i.text.indexOf('بدون إغلاق يومي') >= 0);
+    assert.ok(openDays && openDays.text.indexOf('(الأيام: 01، 02') >= 0, openDays && openDays.text);
+
+    BeeStore.dates.setClock(() => '2026-09-01');
+    assert.strictEqual((await api.periods.close('2026-08')).ok, true);
+  } finally {
+    BeeStore.dates.resetClock();
+  }
+});

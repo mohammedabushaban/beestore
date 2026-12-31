@@ -236,6 +236,57 @@
           assert(textOf(container.querySelector('#fiscal-years')).indexOf('مفتوحة') >= 0, 'حالة السنة');
         });
 
+        async function openMonth(month) {
+          const container = newContainer();
+          await BeeStore.pages.periods.render(container);
+          const monthInput = await waitFor(() => container.querySelector('input[type=month]'), 'حقل الشهر');
+          monthInput.value = month;
+          const show = Array.from(container.querySelectorAll('button')).find(b => textOf(b).trim() === 'عرض');
+          if (show) show.click(); else monthInput.dispatchEvent(new Event('change'));
+          await waitFor(() => Array.from(container.querySelectorAll('button')).some(b => textOf(b) === 'إقفال الشهر'), 'زر إقفال الشهر');
+          return container;
+        }
+
+        await test('periods: ticking «اطّلعت على التحذيرات» enables «إقفال الشهر» right away', async () => {
+          const month = BeeStore.dates.today().slice(0, 7);
+          const nextDay = BeeStore.dates.addDays(BeeStore.dates.endOfMonth(BeeStore.dates.today()), 1);
+          BeeStore.dates.setClock(() => nextDay);
+          try {
+            const container = await openMonth(month);
+            const btn = Array.from(container.querySelectorAll('button')).find(b => textOf(b) === 'إقفال الشهر');
+            const ack = container.querySelector('#ack-warnings');
+            assert(ack, 'خانة التحذيرات (أيام بدون إغلاق يومي)');
+            assert(textOf(container).indexOf('بدون إغلاق يومي (الأيام:') >= 0, 'التحذير يذكر الأيام');
+            assert(btn.disabled, 'معطّل قبل التأشير');
+            ack.checked = true;
+            ack.dispatchEvent(new Event('change'));
+            assert(!btn.disabled, 'يتفعّل فوراً بعد التأشير');
+            ack.checked = false;
+            ack.dispatchEvent(new Event('change'));
+            assert(btn.disabled, 'يتعطّل عند إلغاء التأشير');
+          } finally {
+            BeeStore.dates.resetClock();
+          }
+        });
+
+        await test('periods: a month that has not ended cannot be closed, even with the box ticked', async () => {
+          const today = BeeStore.dates.today();
+          const month = today.slice(0, 7);
+          // Pretend it is the 10th so the month is still running.
+          BeeStore.dates.setClock(() => month + '-10');
+          try {
+            const container = await openMonth(month);
+            assert(textOf(container).indexOf('الشهر لم ينتهِ بعد') >= 0, 'سبب المنع ظاهر');
+            assert(container.querySelector('.alert-danger'), 'تنبيه المنع');
+            const btn = Array.from(container.querySelectorAll('button')).find(b => textOf(b) === 'إقفال الشهر');
+            const ack = container.querySelector('#ack-warnings');
+            if (ack) { ack.checked = true; ack.dispatchEvent(new Event('change')); }
+            assert(btn.disabled, 'يبقى معطّلاً');
+          } finally {
+            BeeStore.dates.resetClock();
+          }
+        });
+
         await test('no page errors during the flow', async () => {
           assert(pageErrors.length === 0, pageErrors.join(' | '));
         });

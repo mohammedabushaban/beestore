@@ -213,6 +213,17 @@
         earlierOpen.length === 0 ? 'كل الشهور السابقة مُقفلة'
           : 'شهور سابقة مفتوحة: ' + earlierOpen.join('، '));
 
+      // Blocker: the month must have ended. Closing locks every date in it,
+      // so closing the running month would refuse the rest of its sales,
+      // returns and daily closings. On its last day it may be closed (after
+      // that day's work), with a warning below.
+      const range = BeeStore.dates.monthRange(month);
+      const todayDate = BeeStore.dates.today();
+      const notEnded = todayDate < range.to;
+      push('blocker', !notEnded,
+        notEnded ? 'الشهر لم ينتهِ بعد (آخر يوم ' + range.to + ') — الإقفال يمنع تسجيل أي بيع أو مرتجع أو إغلاق يومي بتاريخ داخله'
+          : 'الشهر انتهى');
+
       // Blocker 2: Data Integrity Checker (v2 §12.2) reports no errors.
       let integOk = true, integText = 'فحص سلامة البيانات سليم';
       try {
@@ -252,16 +263,29 @@
       const { from, to } = BeeStore.dates.monthRange(month);
       const today = BeeStore.dates.today();
       const lastCounted = to < today ? to : (from > today ? null : today);
-      let missingClosings = 0;
+      const missingDays = [];
       if (lastCounted) {
-        const elapsed = BeeStore.dates.diffDays(from, lastCounted) + 1;
-        const done = await this.repo.list('dailyClosings',
-          d => d.date >= from && d.date <= lastCounted && d.status === 'closed');
-        missingClosings = Math.max(0, elapsed - done.length);
+        const done = new Set((await this.repo.list('dailyClosings',
+          d => d.date >= from && d.date <= lastCounted && d.status === 'closed')).map(d => d.date));
+        const settings = (await this.repo.get('meta', 'settings')) || {};
+        const start = settings.systemStartDate && settings.systemStartDate > from
+          ? settings.systemStartDate : from;
+        for (let d = start; d <= lastCounted; d = BeeStore.dates.addDays(d, 1)) {
+          if (!done.has(d)) missingDays.push(d);
+        }
       }
+      const missingClosings = missingDays.length;
+      const shown = missingDays.slice(0, 10).map(d => d.slice(8)).join('، ') +
+        (missingDays.length > 10 ? '…' : '');
       push('warning', missingClosings === 0,
         missingClosings === 0 ? 'الإغلاق اليومي مكتمل للأيام المنقضية'
-          : missingClosings + ' يوم بدون إغلاق يومي');
+          : missingClosings + ' يوم بدون إغلاق يومي (الأيام: ' + shown + ') — لا يغيّر الأرباح أو القيود، ' +
+            'لكن بعد إقفال الشهر لا يمكن إغلاق هذه الأيام ولا تسجيل عجز/زيادة صندوقها');
+
+      // Warning: closing on the month's last day locks the rest of today.
+      push('warning', todayDate !== range.to,
+        todayDate !== range.to ? 'ليس آخر يوم في الشهر'
+          : 'اليوم آخر يوم في الشهر — بعد الإقفال لن تستطيع تسجيل مبيعات اليوم أو إغلاقه اليومي؛ أقفل بعد انتهاء العمل والإغلاق اليومي');
 
       // Info: stocktake done during the month.
       const took = await this.repo.list('stockMovements',
